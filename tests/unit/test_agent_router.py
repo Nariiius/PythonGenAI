@@ -253,6 +253,10 @@ def test_backing_out_is_acknowledged_not_declined(message):
 
 def test_hinglish_questions_rate_quotes_and_limits_route_accurately():
     assert route_message("where can I check my purchase?").note == "ledger_help"
+    assert route_message("ledgeer?").note == "ledger_help"
+    assert route_message("ledger?").note == "ledger_help"
+    assert route_message("where is my ledger?").note == "ledger_help"
+    assert route_message("balance?").note == "ledger_help"
     assert route_message("how much gold did I buy so far?").note == "ledger_help"
     assert route_message("what is the minimum and maximum gold I can buy here?").intent == Intent.GOLD_QA
     assert route_message("ok, how much gold can I get for 1000 rupees?").intent == Intent.PRICE_QUOTE

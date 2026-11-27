@@ -278,4 +278,5 @@ def test_answer_prompt_and_facts_cover_ledger_sell_boundary_and_rate():
     assert "Ledger under Your Account" in facts_blob
     assert "not refreshed from a live market feed" in facts_blob
     assert "no sell or withdrawal flow" in ANSWER_INSTRUCTION
+    assert "never say you cannot help with ledger" in ANSWER_INSTRUCTION
     assert "never invent example amounts" in ANSWER_INSTRUCTION

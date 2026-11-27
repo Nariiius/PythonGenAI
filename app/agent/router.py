@@ -166,8 +166,10 @@ def route_message(text: str) -> RouteDecision:
     ):
         return RouteDecision(Intent.TAX_OR_FINANCE_OOB, language)
     if re.search(
-        r"\b(?:where (?:can|do) i (?:see|find|check|view)|show me|how (?:do|can) i (?:check|see))"
-        r" (?:my |the )?(?:past |previous )?(?:purchases?|purchase history|orders?|transactions?|ledger|balance|holdings)\b|"
+        r"\b(?:where (?:can|do) i (?:see|find|check|view)|where (?:'s|is|are)|show me|how (?:do|can) i (?:check|see)|"
+        r"(?:check|open|view|see|find|show))\b"
+        r".{0,25}\b(?:past |previous )?(?:purchases?|purchase history|orders?|transactions?|ledg+e*r|ladger|ledgr|balance|holdings)\b|"
+        r"^(?:my |the )?(?:ledg+e*r|ladger|ledgr|purchase history|transactions?|holdings|balance)[?.! ]*$|"
         r"\b(?:how much (?:gold )?(?:did|have) i (?:buy|bought|purchased?)|"
         r"what (?:have i|did i) (?:buy|bought|purchased?))\b",
         normalized,

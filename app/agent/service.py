@@ -55,7 +55,7 @@ def _safe_message(intent: str, text: str) -> str:
     return f"{intent} chars={len(text)}"
 
 
-_KEEP_VERBATIM = {"confirmation_requires_button", "multiple_requests"}
+_KEEP_VERBATIM = {"confirmation_requires_button", "multiple_requests", "ack"}
 
 
 def _model_task(decision, draft: DraftTurn) -> str | None:
@@ -450,6 +450,13 @@ def chat_turn(
         previous_id, previous = read_last_choice(conn, caller.user_id, active_conversation_id, now)
         last_reply = read_last_reply(conn, caller.user_id, active_conversation_id, now)
         last_proposal = read_last_proposal(conn, caller.user_id, active_conversation_id, now)
+        last_actions = conn.execute(
+            """SELECT json_array_length(response_json,'$.actions') FROM turns
+               WHERE owner_user_id=? AND conversation_id=? AND created_at>=?
+               ORDER BY created_at DESC,rowid DESC LIMIT 1""",
+            (caller.user_id, active_conversation_id, utc_now_iso(now - timedelta(minutes=10))),
+        ).fetchone()
+        pending_action = bool(last_actions and (last_actions[0] or 0) > 0)
     conversation_intent = replace(
         intent, scope_kind="conversation", scope_id=active_conversation_id
     )
@@ -471,6 +478,13 @@ def chat_turn(
             request_id=request_id,
             previous_reply=last_reply[0] if last_reply else None,
         )
+    if (
+        decision.note == "confirm_in_chat"
+        and last_proposal is None
+        and not pending_action
+        and message.strip(" .!?,").casefold() in {"ok", "okay", "sure", "theek hai"}
+    ):
+        decision = replace(decision, note="ack")
     draft = draft_reply(
         services,
         caller,
