@@ -20,7 +20,7 @@ make test
 make lint
 ```
 
-`make verify` can be repeated. It checks readiness, a keyless chat response, encrypted upload/download/delete against SeaweedFS, a purchase and replay, three daily SIP instalments, a fail-closed stale-price outage, and a logs-only user trace. It uses synthetic data and adds simulated ledger rows to the persistent demo database.
+`make verify` can be repeated. It checks readiness, a keyless chat response, encrypted upload/download/delete against SeaweedFS, a purchase and replay, three daily SIP instalments, a fail-closed stale-price outage, and a logs-only user trace. Each run uses synthetic data in a separate Compose project with its own volumes and removes the project after verification.
 
 Useful operations:
 

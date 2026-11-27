@@ -55,6 +55,10 @@ def require(condition: bool, message: str) -> None:
 
 
 def main() -> int:
+    require(
+        os.environ.get("APP_PROFILE") == "verify",
+        "Run this flow with make verify in its disposable Compose project.",
+    )
     secret_dir = DATA_DIR / "secrets"
     buyer_token = (secret_dir / "buyer_a.token").read_text(encoding="utf-8").strip()
     user_id = "11111111-1111-4111-8111-111111111111"
@@ -130,15 +134,38 @@ def main() -> int:
         key=f"verify-sip-confirm-{run_id}",
     )
     require(status == 201, "SIP confirmation failed")
-    through = (today + timedelta(days=2)).isoformat()
-    run = subprocess.run(
-        [sys.executable, "-m", "scripts.demo", "run-due", "--as-of", through, "--limit", "10"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    dates = [(today + timedelta(days=offset)).isoformat() for offset in range(3)]
+    through = dates[-1]
+    scheduler = [
+        sys.executable,
+        "-m",
+        "scripts.demo",
+        "run-due",
+        "--as-of",
+        through,
+        "--limit",
+        "10",
+    ]
+    run = subprocess.run(scheduler, check=True, capture_output=True, text=True)
     summary = json.loads(run.stdout.strip().splitlines()[-1])
-    require(summary["committed"] == 3, "scheduler did not commit three SIP instalments")
+    instalment_path = f"/sips/{sip['sip_id']}/instalments"
+    status, instalments = request("GET", instalment_path, token=buyer_token)
+    own_receipts = instalments["items"]
+    require(status == 200, "could not load the test SIP's instalments")
+    require(
+        sorted(item["scheduled_date"] for item in own_receipts) == dates
+        and all(item["sip_id"] == sip["sip_id"] for item in own_receipts),
+        "scheduler did not commit the test SIP's three scheduled dates",
+    )
+    require(
+        set(summary["receipt_ids"]) == {item["ledger_tx_id"] for item in own_receipts},
+        "scheduler output and owned receipts disagree",
+    )
+    subprocess.run(scheduler, check=True, capture_output=True, text=True)
+    require(
+        request("GET", instalment_path, token=buyer_token) == (200, instalments),
+        "repeating the scheduler changed the test SIP's receipts",
+    )
 
     database = DATA_DIR / "app.sqlite3"
     conn = sqlite3.connect(database)
@@ -153,31 +180,23 @@ def main() -> int:
         conn.commit()
     finally:
         conn.close()
-    try:
-        status, outage = request(
-            "POST",
-            "/purchases/preview",
-            token=buyer_token,
-            body={"total_inr": "100.00"},
-            key=f"verify-outage-preview-{run_id}",
-        )
-        require(
-            status == 503 and outage.get("error", {}).get("code") == "price_unavailable",
-            "purchase did not fail closed on an expired outage cache",
-        )
-    finally:
-        conn = sqlite3.connect(database)
-        try:
-            fresh = (
-                datetime.now(ZoneInfo("UTC"))
-                .isoformat(timespec="milliseconds")
-                .replace("+00:00", "Z")
-            )
-            conn.execute("UPDATE settings SET value='false' WHERE name='simulated_price_outage'")
-            conn.execute("UPDATE price_cache SET observed_at=? WHERE slot=1", (fresh,))
-            conn.commit()
-        finally:
-            conn.close()
+    status, outage = request(
+        "POST",
+        "/purchases/preview",
+        token=buyer_token,
+        body={"total_inr": "100.00"},
+        key=f"verify-outage-preview-{run_id}",
+    )
+    require(
+        status == 503 and outage.get("error", {}).get("code") == "price_unavailable",
+        "purchase did not fail closed on an expired outage cache",
+    )
+    subprocess.run(
+        [sys.executable, "-m", "scripts.demo", "drain-audit"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
 
     from scripts.trace_user import load_events
 
@@ -196,7 +215,7 @@ def main() -> int:
                 "status": "verified",
                 "purchase_replay": True,
                 "encrypted_document_roundtrip": True,
-                "sip_instalments": summary["committed"],
+                "sip_instalments": len(own_receipts),
                 "outage_status": status,
                 "trace_events": len(events),
             },

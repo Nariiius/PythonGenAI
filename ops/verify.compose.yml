@@ -1,0 +1,6 @@
+services:
+  app:
+    env_file: !reset []
+    ports: !reset []
+    environment:
+      APP_PROFILE: verify
