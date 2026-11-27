@@ -61,7 +61,7 @@ _DISCLOSURE_CUE = re.compile(
 )
 
 DISCLOSURE = {
-    "en": "Digital gold isn't SEBI-regulated, and this isn't personalized investment advice.",
+    "en": "Digital gold is not SEBI-regulated, and this is not personalized investment advice.",
     "hinglish": "Digital gold SEBI-regulated nahi hai, aur yeh personalized investment advice nahi hai.",
 }
 
