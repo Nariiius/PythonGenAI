@@ -293,6 +293,17 @@ def draft_reply(
             reason_code="confirmation_requires_button",
         )
 
+    if decision.intent == Intent.CLARIFY and decision.note == "multiple_requests":
+        return DraftTurn(
+            "I can handle one request at a time. Tell me whether to start with the SIP or the one-time purchase."
+            if not hinglish
+            else "Main ek time par ek hi request handle kar sakta hoon. Pehle SIP karna hai ya one-time purchase?",
+            decision.intent,
+            decision.language,
+            "clarification",
+            reason_code="multiple_requests",
+        )
+
     if decision.intent == Intent.CLARIFY:
         return DraftTurn(
             "Would you like a gold overview, a one-time purchase quote, or a SIP plan?"

@@ -363,9 +363,12 @@ def test_hinglish_amount_in_words_creates_one_confirmable_quote(client, buyer_a,
     [
         ("yes", "confirmation_requires_button"),
         ("haan kar do", "confirmation_requires_button"),
+        ("sip 500 monthly aur buy 200", "multiple_requests"),
     ],
 )
-def test_chat_text_cannot_confirm_and_creates_nothing(client, buyer_a, db, message, code):
+def test_chat_text_cannot_confirm_and_mixed_requests_create_nothing(
+    client, buyer_a, db, message, code
+):
     client.post("/chat", headers=buyer_a, json={"message": "Buy gold worth 500 rupees"})
     turn = client.post("/chat", headers=buyer_a, json={"message": message}).json()
     assert (turn["outcome"], turn["reason_code"], turn["actions"]) == ("clarification", code, [])

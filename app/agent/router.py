@@ -111,6 +111,16 @@ def route_message(text: str) -> RouteDecision:
     ):
         return RouteDecision(Intent.SIP_PAUSE, language)
     if re.search(r"\bsip\b", normalized):
+        clauses = _CLAUSE_SPLIT.split(normalized)
+        if (
+            not _NEGATED.search(normalized)
+            and any(re.search(r"\bsip\b", clause) for clause in clauses)
+            and any(
+                _PURCHASE_VERB.search(clause) and not re.search(r"\bsip\b", clause)
+                for clause in clauses
+            )
+        ):
+            return RouteDecision(Intent.CLARIFY, language, note="multiple_requests")
         if _NEGATED.search(normalized):
             return RouteDecision(Intent.CLARIFY, language)
         return RouteDecision(

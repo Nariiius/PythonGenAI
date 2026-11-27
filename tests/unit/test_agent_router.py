@@ -140,7 +140,15 @@ def test_bare_confirmations_are_never_actions(message):
 
 @pytest.mark.parametrize(
     "message",
-    ["SIP of 500 monthly", "yes I want gold"],
+    ["sip 500 monthly aur buy 200", "Start a SIP of 500 and buy gold worth 200"],
 )
-def test_single_requests_are_not_mistaken_for_confirmations(message):
+def test_sip_and_purchase_in_one_message_ask_which_to_start(message):
+    assert route_message(message).note == "multiple_requests"
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["start SIP to buy gold of 500 monthly", "SIP of 500 monthly", "yes I want gold"],
+)
+def test_single_requests_are_not_mistaken_for_mixed_or_confirmations(message):
     assert route_message(message).note is None
