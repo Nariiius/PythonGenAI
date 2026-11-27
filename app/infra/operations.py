@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 from ..domain.clock import utc_now_iso
 from ..domain.idempotency import ReplayIntent, apply_replay, find_replay, save_result
 from ..domain.types import Caller, DomainError
@@ -23,7 +21,7 @@ def set_write_pause(
     now = services.clock.now()
     stamp = utc_now_iso(now)
     with write_tx(services.connect) as conn:
-        replay = find_replay(conn, intent, now)
+        replay = find_replay(conn, intent, now) if intent.explicit else None
         if replay:
             return apply_replay(replay.payload), True
         row = conn.execute("SELECT value,version FROM settings WHERE name='write_pause'").fetchone()
@@ -33,6 +31,8 @@ def set_write_pause(
             )
         current = row["value"] == "true"
         version = int(row["version"])
+        if current == paused and not intent.explicit:
+            return {"paused": current, "version": version}, True
         if current != paused:
             version += 1
             conn.execute(
@@ -40,7 +40,8 @@ def set_write_pause(
                 ("true" if paused else "false", version, stamp),
             )
         payload = {"paused": paused, "version": version}
-        save_result(conn, intent, payload, now, expires_at=now + timedelta(seconds=60))
+        if intent.explicit:
+            save_result(conn, intent, payload, now)
         from .audit import record
 
         record(

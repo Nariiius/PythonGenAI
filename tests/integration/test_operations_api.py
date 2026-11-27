@@ -52,3 +52,19 @@ def test_operator_write_pause_blocks_new_confirmation_but_preserves_replays(
     )
     assert resumed.status_code == 200
     assert resumed.json()["version"] == 3
+
+
+def test_headerless_pause_uses_current_state(client, buyer_a, operator):
+    for version, paused in enumerate((True, False, True), start=2):
+        response = client.post("/operator/write-pause", headers=operator, json={"paused": paused})
+        assert response.json() == {
+            "paused": paused, "version": version, "idempotent_replay": False
+        }
+    repeated = client.post("/operator/write-pause", headers=operator, json={"paused": True})
+    assert repeated.json() == {"paused": True, "version": 4, "idempotent_replay": True}
+    preview = client.post("/purchases/preview", headers=buyer_a, json={"total_inr": "100"})
+    blocked = client.post(
+        "/purchases", headers=buyer_a, json={"proposal_id": preview.json()["proposal_id"]}
+    )
+    assert blocked.status_code == 503
+    assert blocked.json()["error"]["code"] == "financial_write_paused"
