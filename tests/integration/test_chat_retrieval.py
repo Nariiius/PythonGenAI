@@ -1,3 +1,5 @@
+import pytest
+
 from app.agent.gemini import GeneratedText
 
 
@@ -189,3 +191,48 @@ def test_expired_document_excerpts_are_hidden_before_sweep(client, buyer_a, serv
     assert history["items"] == []
     history = client.get("/privacy/export", headers=buyer_a).json()
     assert history["conversations"][0]["turns"] == []
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "what do my documents say about the diwali plan?",
+        "check my notes for the Diwali plan",
+        "what did I write in my notes about gold",
+        "What do my documents say about buying gold on Diwali?",
+        "what does my uploaded file say about my gold plan",
+    ],
+)
+def test_private_questions_match_despite_filler_words(client, buyer_a, question):
+    client.post(
+        "/documents",
+        headers=buyer_a,
+        json={
+            "title": "Notes",
+            "text": "My maple gold plan: buy 2 grams on Diwali and keep 50 percent in FD.",
+            "synthetic": True,
+        },
+    )
+    answer = client.post("/chat", headers=buyer_a, json={"message": question}).json()
+    assert "maple gold plan" in answer["reply"]
+    assert answer["citations"] and answer["model_mode"] == "offline"
+
+
+def test_topicless_private_question_returns_the_newest_document(client, buyer_a, buyer_b):
+    for title, text in (
+        ("Old", "First upload about maple."),
+        ("New", "Second upload about cedar."),
+    ):
+        client.post(
+            "/documents",
+            headers=buyer_a,
+            json={"title": title, "text": text, "synthetic": True},
+        )
+    client.post(
+        "/documents",
+        headers=buyer_b,
+        json={"title": "Other", "text": "Someone else's secret.", "synthetic": True},
+    )
+    answer = client.post("/chat", headers=buyer_a, json={"message": "summarise my document"}).json()
+    assert "cedar" in answer["reply"]
+    assert "secret" not in answer["reply"]

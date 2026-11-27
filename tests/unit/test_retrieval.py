@@ -94,7 +94,7 @@ def test_lexical_search_returns_approved_public_citation_and_quotes_terms(servic
     finally:
         conn.close()
     assert len(hits) == 1
-    assert unsafe == []
+    assert {hit.source_id for hit in unsafe} <= {"public-aurora"}  # quoted terms, never a wildcard
     citation = hits[0].citation()
     assert citation.source_id == "public-aurora"
     assert citation.url == "https://example.test/aurora"

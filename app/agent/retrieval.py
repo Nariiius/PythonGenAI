@@ -38,12 +38,24 @@ class ChunkHit:
         )
 
 
+# Question filler and words that only point at the uploads themselves. Requiring all of them
+# in a passage made "check my notes for the Diwali plan" match nothing.
+_STOPWORDS = frozenset(
+    """a an the is are was were be do does did what whats which who how when where why can could
+    would should will tell show give find check look say says said write wrote written about of
+    on in at to for from with and or my me i you your it its this that these those please also
+    any some there their then so as by if not no yes document documents doc docs note notes file
+    files upload uploads uploaded saved summarise summarize summary read open list everything anything""".split()
+)
+
+
 def _query_terms(query: str) -> list[str]:
-    return list(dict.fromkeys(re.findall(r"\w+", query.casefold(), flags=re.UNICODE)))[:12]
+    words = list(dict.fromkeys(re.findall(r"\w+", query.casefold(), flags=re.UNICODE)))
+    return [word for word in words if word not in _STOPWORDS][:12]
 
 
-def _fts_query(query: str) -> str:
-    return " AND ".join(f'"{term.replace(chr(34), chr(34) * 2)}"' for term in _query_terms(query))
+def _fts_query(query: str, joiner: str = " AND ") -> str:
+    return joiner.join(f'"{term.replace(chr(34), chr(34) * 2)}"' for term in _query_terms(query))
 
 
 def _source_joins() -> str:
@@ -55,7 +67,9 @@ def _source_joins() -> str:
 
 def _access_filter(*, include_private: bool, private_only: bool) -> str:
     public_clause = "(c.source_id IS NOT NULL AND ps.source_id IS NOT NULL)"
-    private_clause = "(c.document_id IS NOT NULL AND d.owner_user_id=? AND d.status='active' AND d.expires_at>?)"
+    private_clause = (
+        "(c.document_id IS NOT NULL AND d.owner_user_id=? AND d.status='active' AND d.expires_at>?)"
+    )
     if private_only:
         return private_clause
     if include_private:
@@ -89,20 +103,45 @@ def lexical_candidates(
 ):
     terms = _query_terms(query)
     if not terms:
+        return _recent_private(
+            conn,
+            owner_user_id=owner_user_id,
+            now_iso=now_iso,
+            limit=limit,
+            private_only=private_only,
+        )
+    for joiner in (" AND ", " OR ") if len(terms) > 1 else (" AND ",):
+        parameters: list = [_fts_query(query, joiner)]
+        if include_private or private_only:
+            parameters.extend((owner_user_id, now_iso))
+        parameters.append(max(1, min(limit, 50)))
+        rows = conn.execute(
+            f"""SELECT c.chunk_id,c.source_id,c.document_id,c.title,c.body,c.vector,
+                       c.embedding_version,COALESCE(ps.url,'/documents/' || d.document_id) AS url,
+                       COALESCE(ps.checked_date,substr(d.created_at,1,10)) AS checked_date
+                FROM chunks_fts JOIN chunks c ON c.chunk_id=chunks_fts.rowid
+                {_source_joins()}
+                WHERE chunks_fts MATCH ? AND {_access_filter(include_private=include_private, private_only=private_only)}
+                ORDER BY bm25(chunks_fts),c.chunk_id LIMIT ?""",
+            parameters,
+        ).fetchall()
+        if rows:
+            break
+    return [_hit(row, lexical_rank=index) for index, row in enumerate(rows, start=1)]
+
+
+def _recent_private(conn, *, owner_user_id: str, now_iso: str, limit: int, private_only: bool):
+    """A question with no topic words ("summarise my notes") gets the newest passages."""
+    if not private_only:
         return []
-    parameters: list = [_fts_query(query)]
-    if include_private or private_only:
-        parameters.extend((owner_user_id, now_iso))
-    parameters.append(max(1, min(limit, 50)))
     rows = conn.execute(
         f"""SELECT c.chunk_id,c.source_id,c.document_id,c.title,c.body,c.vector,
                    c.embedding_version,COALESCE(ps.url,'/documents/' || d.document_id) AS url,
                    COALESCE(ps.checked_date,substr(d.created_at,1,10)) AS checked_date
-            FROM chunks_fts JOIN chunks c ON c.chunk_id=chunks_fts.rowid
-            {_source_joins()}
-            WHERE chunks_fts MATCH ? AND {_access_filter(include_private=include_private, private_only=private_only)}
-            ORDER BY bm25(chunks_fts),c.chunk_id LIMIT ?""",
-        parameters,
+            FROM chunks c {_source_joins()}
+            WHERE {_access_filter(include_private=False, private_only=True)}
+            ORDER BY d.created_at DESC,c.chunk_id LIMIT ?""",
+        (owner_user_id, now_iso, max(1, min(limit, 50))),
     ).fetchall()
     return [_hit(row, lexical_rank=index) for index, row in enumerate(rows, start=1)]
 
@@ -149,7 +188,10 @@ def semantic_candidates(
         if score >= 0.35:
             scored.append((score, row["chunk_id"], _hit(row)))
     scored.sort(key=lambda item: (-item[0], item[1]))
-    return [replace(hit, semantic_score=score) for score, _chunk_id, hit in scored[: max(1, min(limit, 50))]]
+    return [
+        replace(hit, semantic_score=score)
+        for score, _chunk_id, hit in scored[: max(1, min(limit, 50))]
+    ]
 
 
 def rank_candidates(
