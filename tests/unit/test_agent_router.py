@@ -183,3 +183,61 @@ def test_recurring_investing_without_the_word_sip_is_a_sip_request(message, amou
 )
 def test_recurring_words_alone_or_questions_do_not_make_a_sip(message):
     assert route_message(message).intent != Intent.SIP_INTENT
+
+
+@pytest.mark.parametrize("message", ["hi", "Hello!", "hey there", "namaste", "Good morning"])
+def test_greetings_get_a_greeting_not_a_decline(message):
+    decision = route_message(message)
+    assert (decision.intent, decision.note) == (Intent.CLARIFY, "greeting")
+
+
+@pytest.mark.parametrize("message", ["thanks", "Thank you!", "shukriya", "hmm ok", "bye"])
+def test_thanks_and_goodbyes_are_acknowledged(message):
+    decision = route_message(message)
+    assert (decision.intent, decision.note) == (Intent.CLARIFY, "thanks")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "approve my purchase",
+        "confirm the purchase",
+        "yes, confirm it",
+        "go ahead and proceed",
+        "complete the order",
+    ],
+)
+def test_confirmation_phrases_without_an_amount_are_never_actions(message):
+    assert route_message(message).note == "confirm_in_chat"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "and what about GST?",
+        "can I sell?",
+        "what if price falls?",
+        "is an FD better?",
+        "how risky is this?",
+        "will I get returns?",
+        "any fees?",
+        "is it regulated?",
+        "kya yeh safe hai?",
+    ],
+)
+def test_finance_follow_ups_without_the_word_gold_are_still_gold_questions(message):
+    assert route_message(message).intent == Intent.GOLD_QA
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "what's the weather today?",
+        "tell me a joke",
+        "who won the cricket match?",
+        "write python code",
+        "what is 2+2?",
+    ],
+)
+def test_unrelated_chat_still_declines(message):
+    assert route_message(message).intent == Intent.OFF_TOPIC

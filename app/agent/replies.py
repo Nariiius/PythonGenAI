@@ -330,6 +330,22 @@ def draft_reply(
             reason_code="confirmation_requires_button",
         )
 
+    if decision.intent == Intent.CLARIFY and decision.note in {"greeting", "thanks"}:
+        greeting = decision.note == "greeting"
+        if hinglish:
+            reply = (
+                "Namaste! Main digital gold ke sawaalon ke jawab de sakta hoon, quote bana sakta hoon ya SIP set up kar sakta hoon. Aap kya karna chahenge?"
+                if greeting
+                else "Aapka swagat hai! Gold ke baare mein kuch bhi poochein, ya amount batayein toh quote bana dunga."
+            )
+        else:
+            reply = (
+                "Hi! I can answer questions about digital gold, quote a purchase, or set up a SIP. What would you like to do?"
+                if greeting
+                else "You're welcome! Ask me anything about digital gold, or give me an amount and I'll prepare a quote."
+            )
+        return DraftTurn(reply, decision.intent, decision.language, "clarification")
+
     if decision.intent == Intent.CLARIFY and decision.note == "multiple_requests":
         return DraftTurn(
             "I can handle one request at a time. Tell me whether to start with the SIP or the one-time purchase."

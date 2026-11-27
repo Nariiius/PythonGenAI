@@ -447,3 +447,19 @@ def test_cancel_chat_offers_active_and_paused_sips_and_never_cancels_by_text(cli
 def test_only_an_affirmative_cancel_request_is_a_cancel_intent(client, buyer_a, message):
     result = client.post("/chat", headers=buyer_a, json={"message": message}).json()
     assert result["intent"] != "sip_cancel"
+
+
+def test_small_talk_and_follow_ups_get_useful_replies_without_a_model(client, buyer_a, db):
+    def say(message):
+        headers = {**buyer_a, "Idempotency-Key": f"talk-{message}"}
+        return client.post("/chat", headers=headers, json={"message": message}).json()
+
+    hello = say("hi")
+    assert "digital gold" in hello["reply"] and hello["outcome"] == "clarification"
+    assert "welcome" in say("thanks")["reply"].lower()
+    assert "Namaste" in say("namaste")["reply"]
+    assert "3% GST" in say("and what about GST?")["reply"]
+    assert "no sell or withdrawal" in say("can I sell?")["reply"]
+    approve = say("approve my purchase")
+    assert approve["reason_code"] == "confirmation_requires_button" and approve["actions"] == []
+    assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0

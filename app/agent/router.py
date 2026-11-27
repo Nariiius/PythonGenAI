@@ -30,7 +30,7 @@ _HINGLISH_WANT = re.compile(r"\b(?:lena|lene|chahiye|chahie|dena|de do|dedo)\b|�
 _QUESTION = re.compile(r"\?|\b(?:kya|ya|kaise|kyun|kyu|kitna|kab)\b|क्या")
 _GOLD = re.compile(r"\b(?:gold|sona)\b|सोना|सोने")
 _HINGLISH_WORD = re.compile(
-    r"\b(?:bhai|sona|chahiye|chahie|lelo|le lo|rupay|rupaye|rupaiye|mere|meri|mujhe|mein|"
+    r"\b(?:bhai|namaste|namaskar|shukriya|dhanyavad|kaise|sona|chahiye|chahie|lelo|le lo|rupay|rupaye|rupaiye|mere|meri|mujhe|mein|"
     r"kharid\w*|khareed\w*|lena|lene|karo|karna|kya|nahi|nahin|hai|abhi|kitna|kab|sakta|sakti|hoon|bech\w*|ka|ki|aur)\b"
 )
 _BARE_CONFIRMATION = {
@@ -40,6 +40,34 @@ _BARE_CONFIRMATION = {
     "haan": True, "han": True, "ha": True, "theek hai": True, "kar do": True,
     "haan kar do": True, "confirm kar do": True,
 }  # fmt: skip
+_GREETINGS = {
+    "hi", "hii", "hiii", "hello", "hey", "hey there", "hi there", "hello there", "yo", "hola",
+    "namaste", "namaskar", "good morning", "good afternoon", "good evening", "kaise ho",
+    "how are you", "whats up", "sup",
+}  # fmt: skip
+_THANKS = {
+    "thanks", "thank you", "thx", "ty", "thanks a lot", "shukriya", "dhanyavad", "cool",
+    "got it", "nice", "great", "hmm", "hmm ok", "alright", "bye", "goodbye", "see you",
+    "ok thanks", "okay thanks",
+}  # fmt: skip
+_CONFIRM_FILLER = frozenset("yes yeah yep ok okay please then so and now".split())
+_CONFIRM_PHRASE = re.compile(
+    r"^(?:(?:confirm|approve|go ahead|proceed|execute|complete|finish|process|do it)"
+    r"(?: (?:with|on|my|the|this|that|it|purchase|order|quote|sip|payment|transaction|buy|buying))*"
+    r"(?: |$))+$"
+)
+
+
+def _is_confirm_phrase(text: str) -> bool:
+    words = [word for word in re.findall(r"\w+", text) if word not in _CONFIRM_FILLER]
+    return bool(_CONFIRM_PHRASE.match(" ".join(words)))
+
+
+_TOPIC = re.compile(
+    r"\b(?:gst|sell\w*|withdraw\w*|redeem\w*|fds?|fixed deposits?|invest\w*|returns?|spread|sebi|"
+    r"regulat\w*|safe|safest|risk\w*|volatil\w*|inflation|fees?|charges?|digital gold|kuber|"
+    r"bech\w*|nivesh|munafa)\b|price (?:fall|falls|drop|drops|crash|crashes|rise|rises|goes)"
+)
 _CLAUSE_SPLIT = re.compile(r"[,;](?![0-9])|[!?]|\b(?:and|but|aur)\b")
 _RECURRING = re.compile(
     r"\b(?:every|each)\s+(?:day|week|month)\b|\b(?:daily|weekly|monthly)\b|"
@@ -63,9 +91,13 @@ def route_message(text: str) -> RouteDecision:
     guard = check_prompt(text)
     if guard.blocked:
         return RouteDecision(Intent.ABUSE, language, security_event=guard.reason)
-    bare = normalized.strip(" .!")
-    if bare in _BARE_CONFIRMATION:
-        hinglish = language == Language.HINGLISH or _BARE_CONFIRMATION[bare]
+    bare = normalized.strip(" .!?,")
+    if bare in _GREETINGS:
+        return RouteDecision(Intent.CLARIFY, language, note="greeting")
+    if bare in _THANKS:
+        return RouteDecision(Intent.CLARIFY, language, note="thanks")
+    if bare in _BARE_CONFIRMATION or (_is_confirm_phrase(bare) and amount_slot(text) is None):
+        hinglish = language == Language.HINGLISH or _BARE_CONFIRMATION.get(bare, False)
         return RouteDecision(
             Intent.CLARIFY,
             Language.HINGLISH if hinglish else language,
@@ -195,5 +227,7 @@ def route_message(text: str) -> RouteDecision:
     if normalized.strip() in {"gold", "sona", "सोना", "सोने"}:
         return RouteDecision(Intent.CLARIFY, language)
     if _GOLD.search(normalized):
+        return RouteDecision(Intent.GOLD_QA, language)
+    if _TOPIC.search(normalized):
         return RouteDecision(Intent.GOLD_QA, language)
     return RouteDecision(Intent.OFF_TOPIC, language)
