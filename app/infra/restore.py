@@ -103,6 +103,7 @@ def restore_backup(
     *,
     target_data: Path,
     document_key: bytes,
+    target_objects=None,
 ) -> dict:
     archive = Path(archive).expanduser().absolute()
     target_data = Path(target_data).expanduser().absolute()
@@ -117,7 +118,7 @@ def restore_backup(
 
     manifest, database_path, objects = _load_archive(archive, document_key)
     target_data.mkdir(parents=True, exist_ok=True)
-    store = LocalObjectStore(object_dir)
+    store = target_objects or LocalObjectStore(object_dir)
     parent = target_data.parent
     stage = Path(tempfile.mkdtemp(prefix=f".{target_data.name}.restore-", dir=parent))
     installed_keys: list[str] = []
