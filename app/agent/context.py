@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from ..domain.clock import utc_now_iso
@@ -13,7 +13,13 @@ from ..domain.money import parse_amount
 from ..domain.types import DomainError, DraftTurn, Frequency, Intent, Language
 from .guardrails import normalize_text
 from .router import RouteDecision, is_sip_question
-from .slots import frequency_slot, standalone_rupees
+from .slots import (
+    amount_slot,
+    anchor_day_slot,
+    frequency_slot,
+    sip_date_slots,
+    standalone_rupees,
+)
 
 
 def read_preferences(conn, user_id: str, now: datetime) -> dict[str, str]:
@@ -63,8 +69,9 @@ def read_last_reply(
 
 _AMEND = re.compile(
     r"^(?:(?:ok|okay|no|actually|sorry|wait|hmm|well|then)[, ]+)*(?:make (?:it|that|this)|"
-    r"change (?:it |that |this |the amount )?to|update (?:it |that |the amount )?to|how about|"
-    r"what about|let'?s do|lets do|go ahead with|proceed with|do|instead)\b"
+    r"change (?:it |that |this |(?:the )?(?:amount|frequency|cadence|schedule|date|start date) )?to|"
+    r"update (?:it |that |this |(?:the )?(?:amount|frequency|cadence|schedule|date|start date) )?to|"
+    r"switch (?:it |that |this )?to|how about|what about|let'?s do|lets do|go ahead with|proceed with|do|instead)\b"
 )
 
 
@@ -103,12 +110,20 @@ _QUOTE_TAX = re.compile(
 
 
 def amend_decision(decision: RouteDecision, text: str, proposal: dict | None) -> RouteDecision:
-    """Turn "make it 2500" after a quote or SIP proposal into a fresh proposal request."""
+    """Turn "make it 2500" or SIP schedule changes after a proposal into a fresh proposal."""
+    sip_amendable = (
+        decision.intent == Intent.SIP_INTENT
+        and decision.amount is None
+        and decision.note is None
+    )
     if (
         proposal is None
         or decision.security_event
-        or decision.intent
-        not in {Intent.OFF_TOPIC, Intent.GOLD_QA, Intent.PRICE_QUOTE, Intent.CLARIFY}
+        or (
+            decision.intent
+            not in {Intent.OFF_TOPIC, Intent.GOLD_QA, Intent.PRICE_QUOTE, Intent.CLARIFY}
+            and not sip_amendable
+        )
         or decision.document_query
     ):
         return decision
@@ -123,21 +138,60 @@ def amend_decision(decision: RouteDecision, text: str, proposal: dict | None) ->
     if proposal.get("breakdown") and _QUOTE_TAX.fullmatch(normalized):
         return replace(decision, intent=Intent.GOLD_QA, note="quote_tax")
     match = _AMEND.match(normalized)
-    if not match:
-        return decision
-    amount = standalone_rupees(match.string[match.end() :])
-    if amount is None:
-        return decision
-    frequency = None
-    if proposal["kind"] == "quote":
-        intent = Intent.PRICE_QUOTE
-    elif proposal["kind"] == "purchase":
-        intent = Intent.BUY_INTENT
-    else:
-        intent, frequency = Intent.SIP_INTENT, Frequency(proposal["frequency"])
-    return replace(
-        decision, intent=intent, amount=amount, frequency=frequency, note="revised_amount"
-    )
+    if match:
+        amount = standalone_rupees(match.string[match.end() :])
+        if amount is not None:
+            frequency = None
+            if proposal["kind"] == "quote":
+                intent = Intent.PRICE_QUOTE
+            elif proposal["kind"] == "purchase":
+                intent = Intent.BUY_INTENT
+            else:
+                intent, frequency = Intent.SIP_INTENT, Frequency(proposal["frequency"])
+            return replace(
+                decision, intent=intent, amount=amount, frequency=frequency, note="revised_amount"
+            )
+    if proposal["kind"] == "sip":
+        sip_amount = Decimal(proposal["total_inr"])
+        sip_freq = Frequency(proposal["frequency"])
+        tail = match.string[match.end() :].strip() if match else normalized
+        if (
+            match
+            or re.fullmatch(
+                r"(?:(?:daily|weekly|monthly)(?: instead| please)?|switch to (?:daily|weekly|monthly))",
+                normalized,
+            )
+        ) and amount_slot(text) is None:
+            new_freq = frequency_slot(tail or normalized)
+            if new_freq is not None and anchor_day_slot(text) is None:
+                return replace(
+                    decision,
+                    intent=Intent.SIP_INTENT,
+                    amount=sip_amount,
+                    frequency=new_freq,
+                    note="revised_sip",
+                )
+        if (
+            re.match(r"^(?:start(?:ing)?|begin(?:ning)?|effective|from|on|anchor(?:ed)?)\b", normalized)
+            and amount_slot(text, schedule=True) is None
+        ):
+            has_date = anchor_day_slot(text) is not None
+            if not has_date:
+                try:
+                    req_date, req_anchor = sip_date_slots(text, date(2026, 1, 1))
+                    has_date = req_date is not None or req_anchor is not None
+                except DomainError:
+                    has_date = True
+            if has_date:
+                new_freq = frequency_slot(text) or sip_freq
+                return replace(
+                    decision,
+                    intent=Intent.SIP_INTENT,
+                    amount=sip_amount,
+                    frequency=new_freq,
+                    note="revised_schedule",
+                )
+    return decision
 
 
 _FOLLOW_UP = re.compile(

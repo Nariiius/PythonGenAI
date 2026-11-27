@@ -93,3 +93,11 @@ def test_disclosure_is_added_only_when_investing_is_discussed():
 
 def test_numbers_normalises_formatting():
     assert numbers("Rs 2,00,000.00 and 500 and 7768.0") == {"200000", "500", "7768"}
+
+
+def test_factual_ledger_and_gst_explanations_are_allowed_while_execution_claims_stay_blocked():
+    allowed = "Confirmed purchases appear in the Ledger under Your Account. A 3% GST is charged on a purchase."
+    assert accept(allowed, message="How does the ledger work?") == allowed
+    conditional = "Once a purchase is confirmed, look under Your Account in the Ledger to view it."
+    assert accept(conditional, message="What happens when a purchase is confirmed?") == conditional
+    assert accept("Your purchase has been confirmed and recorded in your account.") is None

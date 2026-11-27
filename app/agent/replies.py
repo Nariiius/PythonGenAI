@@ -313,18 +313,22 @@ def draft_reply(
             },
         )
 
-    if decision.intent in {Intent.SIP_PAUSE, Intent.SIP_CANCEL}:
-        cancelling = decision.intent == Intent.SIP_CANCEL
-        verb, kind = ("cancel", "cancel_sip") if cancelling else ("pause", "pause_sip")
+    if decision.intent in {Intent.SIP_PAUSE, Intent.SIP_RESUME, Intent.SIP_CANCEL}:
+        verb, kind, statuses, empty_word = {
+            Intent.SIP_PAUSE: ("pause", "pause_sip", ("active",), "active"),
+            Intent.SIP_RESUME: ("resume", "resume_sip", ("paused",), "paused"),
+            Intent.SIP_CANCEL: ("cancel", "cancel_sip", ("active", "paused"), "active"),
+        }[decision.intent]
         pages = [
-            list_sips(services, caller, status=status, limit=10, offset=0)
-            for status in (("active", "paused") if cancelling else ("active",))
+            list_sips(services, caller, status=status, limit=10, offset=0) for status in statuses
         ]
         plans = [plan for page in pages for plan in page.items]
         has_more = any(page.has_more for page in pages)
         if not plans:
             return DraftTurn(
-                "Aapka koi active SIP nahi hai." if hinglish else "You have no active SIPs.",
+                f"Aapka koi {empty_word} SIP nahi hai."
+                if hinglish
+                else f"You have no {empty_word} SIPs.",
                 decision.intent,
                 decision.language,
                 "answered",

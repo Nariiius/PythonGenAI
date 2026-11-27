@@ -242,3 +242,46 @@ test("without open demo mode the page says how to connect instead of staying sil
   await screen.connect("");
   assert.match(screen.id("messages").textContent, /Paste a buyer token above and press Connect/);
 });
+
+test("unavailable 200 turns keep chat unlocked and sidebar SIP actions disable stale chat buttons", async () => {
+  let sipsPayload = [{
+    sip_id: "sip-1",
+    frequency: "weekly",
+    total_inr: "100.00",
+    status: "active",
+    version: 1,
+    next_run_date: "2026-12-01",
+  }];
+  const screen = loadDashboard((url, options) => {
+    if (url === "/me") return json({ user_id: "a", role: "buyer" });
+    if (url.startsWith("/users/")) return json({ items: [] });
+    if (url.startsWith("/sips/sip-1/pause")) {
+      sipsPayload = [{ ...sipsPayload[0], status: "paused", version: 2 }];
+      return json(sipsPayload[0]);
+    }
+    if (url.startsWith("/sips")) return json({ items: sipsPayload });
+    const { message } = JSON.parse(options.body);
+    if (message === "What is the gold rate today?") {
+      return json({
+        ...turn("chat-1", "Price unavailable."),
+        outcome: "unavailable",
+        model_mode: "offline",
+      });
+    }
+    return json({
+      ...turn("chat-1", "Review pause."),
+      actions: [{ kind: "pause_sip", label: "Pause ₹100.00 weekly", sip_id: "sip-1", expected_version: 1 }],
+    });
+  });
+  await screen.connect("a");
+  await screen.chat("What is the gold rate today?");
+  assert.equal(screen.id("message").disabled, false);
+  assert.equal(screen.id("send").textContent, "Send");
+
+  await screen.chat("Pause my SIP");
+  const chatButton = screen.id("messages").children.at(-1).children.at(-1);
+  assert.equal(chatButton.disabled, false);
+  const sidebarPause = screen.id("sips").children[0].children[0];
+  await sidebarPause.dispatch("click");
+  assert.equal(chatButton.disabled, true);
+});
