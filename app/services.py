@@ -17,6 +17,7 @@ from .domain.clock import Clock, SystemClock
 from .infra.auth import load_or_create_secret, seed_demo_callers
 from .infra.db import initialize_db, migrate, open_db
 from .infra.logging import EventLogger
+from .infra.prices import ConfiguredPriceProvider
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "infra" / "migrations"
 
@@ -47,6 +48,11 @@ def build_services(
     objects: Any = None,
 ) -> AppServices:
     settings.ensure_directories()
+    if price_provider is None:
+        price_provider = ConfiguredPriceProvider(
+            settings.demo_gold_price_inr,
+            outage=lambda: settings.simulate_price_outage,
+        )
     initialize_db(settings.resolved_db_path)
 
     def connect() -> sqlite3.Connection:
