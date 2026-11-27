@@ -463,3 +463,25 @@ def test_small_talk_and_follow_ups_get_useful_replies_without_a_model(client, bu
     approve = say("approve my purchase")
     assert approve["reason_code"] == "confirmation_requires_button" and approve["actions"] == []
     assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
+
+
+def test_amending_a_pending_proposal_makes_a_new_confirmable_one(client, buyer_a, db):
+    def say(message):
+        headers = {**buyer_a, "Idempotency-Key": __import__("uuid").uuid4().hex}
+        return client.post("/chat", headers=headers, json={"message": message}).json()
+
+    nothing = say("make it 2500")
+    assert nothing["actions"] == []
+    first = say("buy gold worth 500 rupees")
+    second = say("ok make it 2500")
+    assert second["proposal"]["breakdown"]["total_inr"] == "2500.00"
+    assert second["proposal"]["proposal_id"] != first["proposal"]["proposal_id"]
+    sip = say("start a weekly SIP of 200 rupees")
+    changed = say("actually change it to 300")
+    assert (changed["proposal"]["total_inr"], changed["proposal"]["frequency"]) == (
+        "300.00",
+        "weekly",
+    )
+    assert changed["proposal"]["kind"] == "sip"
+    assert sip["proposal"]["proposal_id"] != changed["proposal"]["proposal_id"]
+    assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0

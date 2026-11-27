@@ -29,9 +29,11 @@ from ..infra.history import LIVE_TURN_DOCUMENTS
 from ..services import AppServices
 from .answer_guard import validate_answer, validate_rephrase, with_disclosure
 from .context import (
+    amend_decision,
     latest_offer_id,
     next_choice,
     read_last_choice,
+    read_last_proposal,
     read_last_reply,
     read_preferences,
     resolve_choice,
@@ -431,6 +433,7 @@ def chat_turn(
         preferences = read_preferences(conn, caller.user_id, now)
         previous_id, previous = read_last_choice(conn, caller.user_id, active_conversation_id, now)
         last_reply = read_last_reply(conn, caller.user_id, active_conversation_id, now)
+        last_proposal = read_last_proposal(conn, caller.user_id, active_conversation_id, now)
     conversation_intent = replace(
         intent, scope_kind="conversation", scope_id=active_conversation_id
     )
@@ -445,6 +448,7 @@ def chat_turn(
         request_id=request_id,
         previous_reply=last_reply[0] if last_reply else None,
     )
+    initial = amend_decision(initial, message, last_proposal)
     decision = resolve_choice(initial, message, previous)
     continued = decision != initial
     draft = draft_reply(

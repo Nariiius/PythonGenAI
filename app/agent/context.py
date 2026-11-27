@@ -13,7 +13,7 @@ from ..domain.money import parse_amount
 from ..domain.types import DomainError, Frequency, Intent, Language
 from .guardrails import normalize_text
 from .router import RouteDecision
-from .slots import frequency_slot
+from .slots import amount_slot, frequency_slot
 
 
 def read_preferences(conn, user_id: str, now: datetime) -> dict[str, str]:
@@ -55,6 +55,50 @@ def read_last_reply(
         return None
     reply = json.loads(row["response_json"]).get("reply")
     return (reply[:600], row["intent"]) if isinstance(reply, str) else None
+
+
+_AMEND = re.compile(
+    r"^(?:(?:ok|okay|no|actually|sorry|wait|hmm|well|then)[, ]+)*(?:make (?:it|that|this)|"
+    r"change (?:it |that |this |the amount )?to|update (?:it |that |the amount )?to|how about|"
+    r"what about|let'?s do|lets do|do|instead)\b"
+)
+
+
+def read_last_proposal(conn, user_id: str, conversation_id: str, now: datetime) -> dict | None:
+    """The newest turn's pending purchase or SIP proposal, so "make it 2500" has a target."""
+    row = conn.execute(
+        """SELECT response_json FROM turns
+           WHERE owner_user_id=? AND conversation_id=? AND created_at>=?
+           ORDER BY created_at DESC,rowid DESC LIMIT 1""",
+        (user_id, conversation_id, utc_now_iso(now - timedelta(minutes=10))),
+    ).fetchone()
+    proposal = json.loads(row["response_json"]).get("proposal") if row else None
+    if isinstance(proposal, dict) and proposal.get("status") == "pending":
+        return {"kind": proposal.get("kind"), "frequency": proposal.get("frequency")}
+    return None
+
+
+def amend_decision(decision: RouteDecision, text: str, proposal: dict | None) -> RouteDecision:
+    """Turn "make it 2500" after a quote or SIP proposal into a fresh proposal request."""
+    if (
+        proposal is None
+        or decision.security_event
+        or decision.intent
+        not in {Intent.OFF_TOPIC, Intent.GOLD_QA, Intent.PRICE_QUOTE, Intent.CLARIFY}
+        or not _AMEND.search(normalize_text(text))
+    ):
+        return decision
+    if proposal["kind"] == "purchase":
+        amount = amount_slot(text)
+        intent, frequency = Intent.BUY_INTENT, None
+    elif proposal["kind"] == "sip" and proposal.get("frequency") in {f.value for f in Frequency}:
+        amount = amount_slot(text, schedule=True)
+        intent, frequency = Intent.SIP_INTENT, Frequency(proposal["frequency"])
+    else:
+        return decision
+    if amount is None:
+        return decision
+    return replace(decision, intent=intent, amount=amount, frequency=frequency, note=None)
 
 
 def resolve_language(
