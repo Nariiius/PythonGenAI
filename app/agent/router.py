@@ -28,10 +28,11 @@ _PURCHASE_VERB = re.compile(r"\b(?:buy|purchase|le lo|lelo|kharid\w*|khareed\w*)
 # is not a question ("sona lena chahiye kya?").
 _HINGLISH_WANT = re.compile(r"\b(?:lena|lene|chahiye|chahie|dena|de do|dedo)\b|चाहिए")
 _QUESTION = re.compile(r"\?|\b(?:kya|ya|kaise|kyun|kyu|kitna|kab)\b|क्या")
-_GOLD = re.compile(r"\b(?:gold|sona)\b|सोना|सोने")
+_GOLD = re.compile(r"\b(?:gold|sona|sone)\b|सोना|सोने")
 _HINGLISH_WORD = re.compile(
-    r"\b(?:bhai|namaste|namaskar|rehne|chhodo|shukriya|dhanyavad|kaise|sona|chahiye|chahie|lelo|le lo|rupay|rupaye|rupaiye|mere|meri|mujhe|mein|"
-    r"kharid\w*|khareed\w*|lena|lene|karo|karna|kya|nahi|nahin|hai|abhi|kitna|kab|sakta|sakti|hoon|bech\w*|ka|ki|aur)\b"
+    r"\b(?:bhai|namaste|namaskar|rehne|chhodo|shukriya|dhanyavad|kaise|sona|sone|chahiye|chahie|lelo|le lo|rupay|rupaye|rupaiye|mere|meri|mujhe|mein|"
+    r"kharid\w*|khareed\w*|lena|lene|karo|karna|kar|kya|nahi|nahin|hai|abhi|kitna|kitne|kab|sakta|sakti|sakte|hoon|bech\w*|ka|ki|aur|"
+    r"agar|gir|gaya|gayi|toh|bina|paise|paisa|bhav|bhaav|chal|raha|rahi|jaanna|bata|batao|batayein|ek|hazaar|hazar|hajar|rok|beech|seedha|haan|bolo|milega|milta|isme|usme)\b"
 )
 _BARE_CONFIRMATION = {
     "yes": False, "yeah": False, "yep": False, "yes please": False, "yes confirm": False,
@@ -80,8 +81,11 @@ _RECURRING = re.compile(
 )
 _SIP_QUESTION = re.compile(
     r"\b(?:what (?:even )?(?:is|are|if|happens|does)|how (?:does|do|would|much)|"
-    r"can i (?:pause|skip|stop|cancel)|could i (?:pause|skip)|tell me about|explain|"
-    r"kya (?:hai|hota)|kaise (?:kaam|chalta))\b"
+    r"can i (?:pause|skip|stop|cancel)|could i (?:pause|skip)|tell me (?:about|the rules|the steps)|"
+    r"(?:what|explain).*?\brules\b|explain|"
+    r"kya (?:hai|hota)|kaise (?:kaam|chalta)|"
+    r"agar\b.{0,45}\b(?:sip|rok\w*|pause|miss|skip|band)|"
+    r"(?:rok|pause|skip|band)\s+(?:kar\s+)?sakte\s+(?:hain|hai|ho))\b"
 )
 _SAVING_VERB = re.compile(r"\b(?:invest\w*|save|saving|put|add|lagana|lagao|bachat|dalna|daalna)\b")
 _NEGATED = re.compile(r"\b(?:no|not|never|don['’]t|mat|nahi|nahin)\b|नहीं|मत")
@@ -163,7 +167,9 @@ def route_message(text: str) -> RouteDecision:
         return RouteDecision(Intent.TAX_OR_FINANCE_OOB, language)
     if re.search(
         r"\b(?:where (?:can|do) i (?:see|find|check|view)|show me|how (?:do|can) i (?:check|see))"
-        r" (?:my |the )?(?:past |previous )?(?:purchases|purchase history|transactions|ledger|balance|holdings)\b",
+        r" (?:my |the )?(?:past |previous )?(?:purchases?|purchase history|orders?|transactions?|ledger|balance|holdings)\b|"
+        r"\b(?:how much (?:gold )?(?:did|have) i (?:buy|bought|purchased?)|"
+        r"what (?:have i|did i) (?:buy|bought|purchased?))\b",
         normalized,
     ):
         return RouteDecision(Intent.GOLD_QA, language, note="ledger_help")
@@ -183,9 +189,17 @@ def route_message(text: str) -> RouteDecision:
         return RouteDecision(Intent.SIP_CANCEL, language)
     if re.search(r"\bsip\b", normalized):
         clauses = _CLAUSE_SPLIT.split(normalized)
+        sip_clauses = [clause for clause in clauses if re.search(r"\bsip\b", clause)]
+        buy_clauses = [
+            clause
+            for clause in clauses
+            if not re.search(r"\bsip\b", clause)
+            and _GOLD.search(clause)
+            and (_PURCHASE_VERB.search(clause) or _HINGLISH_WANT.search(clause))
+        ]
         if (
             not _NEGATED.search(normalized)
-            and any(re.search(r"\bsip\b", clause) for clause in clauses)
+            and sip_clauses
             and any(
                 _PURCHASE_VERB.search(clause) and not re.search(r"\bsip\b", clause)
                 for clause in clauses
@@ -193,6 +207,13 @@ def route_message(text: str) -> RouteDecision:
         ):
             return RouteDecision(Intent.CLARIFY, language, note="multiple_requests")
         if _NEGATED.search(normalized):
+            if (
+                amount_slot(text) is not None
+                and sip_clauses
+                and all(_NEGATED.search(clause) for clause in sip_clauses)
+                and any(not _NEGATED.search(clause) for clause in buy_clauses)
+            ):
+                return RouteDecision(Intent.BUY_INTENT, language, amount_slot(text))
             return RouteDecision(Intent.CLARIFY, language)
         return RouteDecision(
             Intent.SIP_INTENT, language, amount_slot(text, schedule=True), frequency_slot(text)
@@ -215,24 +236,38 @@ def route_message(text: str) -> RouteDecision:
         and bool(_HINGLISH_WANT.search(normalized))
         and not _QUESTION.search(normalized)
     )
-    is_quote_question = normalized.startswith(("how much", "kitna")) or (
-        "ka gold" in normalized and not _PURCHASE_VERB.search(normalized) and not wants_to_buy
+    is_quote_question = bool(re.search(r"\b(?:how much|kitna|kitne)\b", normalized)) or (
+        bool(re.search(r"\bka (?:gold|sona)\b", normalized))
+        and not _PURCHASE_VERB.search(normalized)
+        and not wants_to_buy
     )
     if amount is not None and is_quote_question and _GOLD.search(normalized):
         return RouteDecision(Intent.PRICE_QUOTE, language, amount)
+    rate_buy_clauses = [
+        clause for clause in _CLAUSE_SPLIT.split(normalized) if _PURCHASE_VERB.search(clause)
+    ]
+    active_purchase_verb = any(not _NEGATED.search(clause) for clause in rate_buy_clauses)
     if (
         _GOLD.search(normalized)
-        and not _PURCHASE_VERB.search(normalized)
-        and re.search(r"\b(?:price|rate|per gram|daam|bhaav)\b", normalized)
+        and not active_purchase_verb
+        and re.search(r"\b(?:price|rate|per gram|daam|bhaav|bhav)\b", normalized)
         and (
-            re.search(r"\b(?:today|now|what|kitna|kya|aaj)\b", normalized)
+            re.search(
+                r"\b(?:today|now|what|kitna|kya|aaj|chal raha|jaanna|batao|bata|check|current)\b",
+                normalized,
+            )
             or normalized.strip(" ?") in {"gold price", "gold rate", "sona ka rate"}
         )
     ):
         return RouteDecision(Intent.PRICE_QUOTE, language)
     clauses = _CLAUSE_SPLIT.split(normalized)
+    question_without_amount = amount is None and (
+        bool(_QUESTION.search(normalized))
+        or normalized.startswith(("what ", "what's ", "whats ", "which ", "how ", "is ", "are "))
+    )
     if (
         not _NEGATED.search(normalized)
+        and not question_without_amount
         and not normalized.startswith(("should ", "can ", "would ", "could ", "if "))
         and (
             any(_PURCHASE_VERB.search(clause) and _GOLD.search(clause) for clause in clauses)

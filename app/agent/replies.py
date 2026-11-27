@@ -68,6 +68,11 @@ _TOPICS = (
         "Digital gold is not SEBI-regulated, so SEBI’s investor-protection rules for securities don’t cover it. Check the provider’s terms, custody and audit arrangements before you buy. This isn’t personalized investment advice.",
         "Digital gold SEBI-regulated nahi hai, isliye securities par lagne wale SEBI ke investor-protection rules isme lagu nahi hote. Khareedne se pehle provider ke terms, custody aur audit arrangement check karein. Yeh personalized investment advice nahi hai.",
     ),
+    (
+        re.compile(r"\b(?:minimum|maximum|limits?|cap)\b"),
+        "In this demo the minimum digital-gold purchase is ₹10.00 and the maximum single purchase is ₹2,00,000.00. Every purchase needs your explicit confirmation before it is recorded.",
+        "Is demo mein minimum digital-gold purchase ₹10.00 aur maximum single purchase ₹2,00,000.00 hai. Har purchase ke liye aapka explicit confirmation zaroori hai.",
+    ),
 )
 
 
