@@ -112,3 +112,50 @@ test("changing accounts clears visible and pending state", async () => {
   assert.equal(screen.id("send").disabled, true);
   assert.equal(screen.id("connection").textContent, "Not connected");
 });
+
+test("buyer sees exact terms alongside each confirmation button", async () => {
+  const shared = {
+    expires_at: "2027-02-01T00:05:00Z",
+    start_date: "2027-02-01",
+    requested_start_date: "2027-01-31",
+    adjusted: true,
+    frequency: "daily",
+    next_dates: ["2027-02-01", "2027-02-02", "2027-02-03"],
+  };
+  const screen = loadDashboard((url, options) => {
+    if (url === "/me") return json({ user_id: "a", role: "buyer" });
+    if (url !== "/chat") return json({ items: [] });
+    const { message } = JSON.parse(options.body);
+    const proposal = message.startsWith("SIP") ? {
+      ...shared, kind: "sip", total_inr: message.split(" ")[1],
+    } : {
+      ...shared,
+      kind: "purchase",
+      breakdown: {
+        total_inr: "500.00", gold_value_inr: "485.44", gst_inr: "14.56",
+        grams: "0.0625", buy_price_per_gram: "7768.00",
+      },
+      price: { price_source: "cache_within_lock", observed_at: "2027-02-01T00:00:00Z" },
+    };
+    return json({
+      ...turn("chat-a", "Review"),
+      proposal,
+      actions: [{ kind: `confirm_${proposal.kind}`, label: "Confirm" }],
+    });
+  });
+  await screen.connect("a");
+  for (const amount of ["50.00", "500.00"]) {
+    await screen.chat(`SIP ${amount}`);
+    const card = screen.id("messages").children.at(-1);
+    assert.ok(card.textContent.includes(`₹${amount} per daily instalment`));
+    assert.match(card.textContent, /adjusted from 2027-01-31/);
+    assert.equal(card.children[0].textContent, "Confirm");
+  }
+  await screen.chat("Purchase");
+  const card = screen.id("messages").children.at(-1);
+  assert.match(card.textContent, /₹500.00 · gold ₹485.44 · GST ₹14.56 · 0.0625 g/);
+  assert.match(card.textContent, /Cached rate within the price lock · ₹7768.00\/g/);
+  assert.match(card.textContent, /observed 2027-02-01T00:00:00Z/);
+  assert.match(card.textContent, /Confirm before 2027-02-01T00:05:00Z/);
+  assert.equal(card.children[0].textContent, "Confirm");
+});

@@ -109,13 +109,33 @@ function showTurn(turn) {
   mode.className = "muted";
   mode.textContent = ` · ${modelLabels[turn.model_mode] || "Deterministic response"}`;
   line.append(mode);
-  if (turn.proposal?.kind === "purchase") {
-    const b = turn.proposal.breakdown;
-    addLine("detail", `Quote ${b.total_inr}: gold ${b.gold_value_inr} + GST ${b.gst_inr}; ${b.grams} g`);
-  } else if (turn.proposal?.kind === "sip") {
-    addLine("detail", `${turn.proposal.frequency} SIP from ${turn.proposal.start_date}; next dates ${turn.proposal.next_dates.join(", ")}`);
+  const proposal = turn.proposal;
+  let approval = line;
+  if (proposal?.kind === "purchase") {
+    const terms = proposal.breakdown;
+    const price = proposal.price;
+    const priceSources = {
+      configured: "Configured demo rate",
+      cache_within_lock: "Cached rate within the price lock",
+    };
+    const rate = priceSources[price.price_source] || price.price_source;
+    approval = addLine("detail", [
+      `Total ₹${terms.total_inr} · gold ₹${terms.gold_value_inr} · GST ₹${terms.gst_inr} · ${terms.grams} g`,
+      `${rate} · ₹${terms.buy_price_per_gram}/g · observed ${price.observed_at}`,
+      `Confirm before ${proposal.expires_at}`,
+    ].join("\n"));
+  } else if (proposal?.kind === "sip") {
+    const start = proposal.adjusted
+      ? `Starts ${proposal.start_date} · adjusted from ${proposal.requested_start_date}`
+      : `Starts ${proposal.start_date}`;
+    approval = addLine("detail", [
+      `₹${proposal.total_inr} per ${proposal.frequency} instalment`,
+      start,
+      `Next instalments ${proposal.next_dates.join(", ")}`,
+      `Confirm before ${proposal.expires_at}`,
+    ].join("\n"));
   }
-  for (const action of turn.actions || []) addAction(line, action);
+  for (const action of turn.actions || []) addAction(approval, action);
   for (const citation of turn.citations || []) {
     const source = document.createElement("a");
     source.href = citation.url;
