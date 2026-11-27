@@ -64,6 +64,11 @@ def save_memory(
                updated_at=excluded.updated_at,expires_at=excluded.expires_at""",
             (caller.user_id, key, value, payload["updated_at"], payload["expires_at"]),
         )
+        conn.execute(
+            """INSERT INTO privacy_versions(owner_user_id,version) VALUES (?,1)
+               ON CONFLICT(owner_user_id) DO UPDATE SET version=version+1""",
+            (caller.user_id,),
+        )
         save_result(conn, intent, payload, now, expires_at=now + timedelta(seconds=60))
         from .audit import record
 
@@ -100,6 +105,11 @@ def delete_memory(
         from ..domain.idempotency import erase_scope
 
         erase_scope(conn, scope_kind="preference", scope_id=f"{caller.user_id}:{key}")
+        conn.execute(
+            """INSERT INTO privacy_versions(owner_user_id,version) VALUES (?,1)
+               ON CONFLICT(owner_user_id) DO UPDATE SET version=version+1""",
+            (caller.user_id,),
+        )
         save_result(conn, intent, payload, now, expires_at=now + timedelta(seconds=60))
         from .audit import record
 

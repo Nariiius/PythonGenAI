@@ -16,6 +16,7 @@ from ..domain.idempotency import (
     StoredResponse,
     apply_replay,
     find_replay,
+    namespace_fallback,
     save_result,
 )
 from ..domain.purchases import prepare_purchase, store_purchase_proposal
@@ -326,8 +327,9 @@ def chat_turn(
 ) -> tuple[dict, bool]:
     now = services.clock.now()
     with read_tx(services.connect) as conn:
-        replay = _chat_replay(conn, intent, now)
         privacy_version = _privacy_version(conn, caller.user_id)
+        intent = namespace_fallback(intent, f"privacy:{privacy_version}", secret=services.secret)
+        replay = _chat_replay(conn, intent, now)
     if replay:
         services.logger.emit(
             "idempotent_replay",

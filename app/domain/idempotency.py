@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -86,6 +86,12 @@ def build_intent(
             _digest(secret, canonical_json(prior_payload)) if prior_payload is not None else None
         ),
     )
+
+
+def namespace_fallback(intent: ReplayIntent, scope: str, *, secret: bytes) -> ReplayIntent:
+    if intent.explicit:
+        return intent
+    return replace(intent, key_digest=_digest(secret, f"scoped:{intent.key_digest}:{scope}"))
 
 
 def find_replay(conn, intent: ReplayIntent, now: datetime) -> StoredResponse | None:
