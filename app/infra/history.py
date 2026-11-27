@@ -95,3 +95,55 @@ def list_turns(services, caller: Caller, conversation_id: str, *, limit: int, of
         item["message"] = row["message_safe"]
         items.append(item)
     return {"items": items, "limit": limit, "offset": offset, "has_more": has_more}
+
+
+def delete_conversation(
+    services,
+    caller: Caller,
+    conversation_id: str,
+    intent: ReplayIntent,
+    *,
+    request_id: str,
+) -> tuple[dict, bool]:
+    now = services.clock.now()
+    stamp = utc_now_iso(now)
+    payload = {"deleted": True}
+    with write_tx(services.connect) as conn:
+        replay = find_replay(conn, intent, now)
+        if replay:
+            return apply_replay(replay.payload), True
+        row = conn.execute(
+            "SELECT 1 FROM conversations WHERE conversation_id=? AND owner_user_id=?",
+            (conversation_id, caller.user_id),
+        ).fetchone()
+        if row is None:
+            raise DomainError("not_found", "Conversation not found.", status=404)
+        conn.execute(
+            "DELETE FROM turns WHERE conversation_id=? AND owner_user_id=?",
+            (conversation_id, caller.user_id),
+        )
+        conn.execute(
+            """UPDATE conversations SET is_default=0,updated_at=?,expires_at=?
+               WHERE conversation_id=? AND owner_user_id=?""",
+            (stamp, stamp, conversation_id, caller.user_id),
+        )
+        from ..domain.idempotency import erase_scope
+
+        erase_scope(conn, scope_kind="conversation", scope_id=conversation_id)
+        conn.execute(
+            """INSERT INTO privacy_versions(owner_user_id,version) VALUES (?,1)
+               ON CONFLICT(owner_user_id) DO UPDATE SET version=version+1""",
+            (caller.user_id,),
+        )
+        save_result(conn, intent, payload, now, expires_at=now + timedelta(seconds=60))
+        from .audit import record
+
+        record(
+            conn,
+            event_type="privacy_deleted",
+            request_id=request_id,
+            user_id=caller.user_id,
+            occurred_at=now,
+            fields={"status": "conversation_deleted"},
+        )
+    return payload, False

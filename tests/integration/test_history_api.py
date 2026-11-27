@@ -39,3 +39,39 @@ def test_conversation_turn_page_rejects_invalid_limit(client, buyer_a):
         f"/conversations/{created['conversation_id']}/turns?limit=101", headers=buyer_a
     )
     assert response.status_code == 422
+
+
+def test_deleting_conversation_erases_turns_and_chat_replay(client, buyer_a):
+    sent = client.post(
+        "/chat",
+        headers={**buyer_a, "Idempotency-Key": "default-chat-before-delete"},
+        json={"message": "gold"},
+    )
+    conversation_id = sent.json()["conversation_id"]
+    delete_headers = {**buyer_a, "Idempotency-Key": "delete-default-chat"}
+    deleted = client.delete(f"/conversations/{conversation_id}", headers=delete_headers)
+    replay = client.delete(f"/conversations/{conversation_id}", headers=delete_headers)
+
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted"] is True
+    assert deleted.json()["idempotent_replay"] is False
+    assert replay.json()["idempotent_replay"] is True
+    assert client.get("/conversations", headers=buyer_a).json()["items"] == []
+    assert client.get(f"/conversations/{conversation_id}/turns", headers=buyer_a).status_code == 404
+    original_replay = client.post(
+        "/chat",
+        headers={**buyer_a, "Idempotency-Key": "default-chat-before-delete"},
+        json={"message": "gold"},
+    )
+    assert original_replay.status_code == 410
+
+
+def test_deleted_conversation_cannot_be_reused_for_chat(client, buyer_a):
+    created = client.post("/conversations", headers=buyer_a, json={}).json()
+    conversation_id = created["conversation_id"]
+    assert client.delete(f"/conversations/{conversation_id}", headers=buyer_a).status_code == 200
+
+    response = client.post(
+        "/chat", headers=buyer_a, json={"message": "gold", "conversation_id": conversation_id}
+    )
+    assert response.status_code == 404

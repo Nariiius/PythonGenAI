@@ -9,7 +9,12 @@ from ..agent.guardrails import normalize_text
 from ..agent.service import chat_turn
 from ..domain.idempotency import build_intent
 from ..domain.types import Caller
-from ..infra.history import create_conversation, list_conversations, list_turns
+from ..infra.history import (
+    create_conversation,
+    delete_conversation,
+    list_conversations,
+    list_turns,
+)
 from ..services import AppServices
 from .deps import get_idempotency_key, get_request_id, get_services, require_buyer
 from .schemas import ChatRequest
@@ -54,6 +59,32 @@ def conversation_turns(
     services: AppServices = Depends(get_services),
 ) -> dict:
     return list_turns(services, caller, conversation_id, limit=limit, offset=offset)
+
+
+@router.delete("/conversations/{conversation_id}")
+def remove_conversation(
+    conversation_id: str,
+    caller: Caller = Depends(require_buyer),
+    services: AppServices = Depends(get_services),
+    idempotency_key: str | None = Depends(get_idempotency_key),
+    request_id: str = Depends(get_request_id),
+) -> JSONResponse:
+    body = {"conversation_id": conversation_id}
+    intent = build_intent(
+        caller,
+        "conversation.delete",
+        idempotency_key,
+        body,
+        f"conversation.delete:{conversation_id}:{request_id}",
+        secret=services.secret,
+        scope_kind="privacy_action",
+        scope_id=f"conversation:{conversation_id}",
+    )
+    payload, replayed = delete_conversation(
+        services, caller, conversation_id, intent, request_id=request_id
+    )
+    payload["idempotent_replay"] = replayed
+    return JSONResponse(status_code=200, content=payload)
 
 
 @router.post("/chat")
