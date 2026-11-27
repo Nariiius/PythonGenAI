@@ -17,6 +17,7 @@ class RouteDecision:
     frequency: object | None = None
     security_event: str | None = None
     comparison: bool = False
+    document_query: bool = False
 
 
 def route_message(text: str) -> RouteDecision:
@@ -24,7 +25,18 @@ def route_message(text: str) -> RouteDecision:
     language = (
         Language.HINGLISH
         if any(
-            token in normalized for token in ("bhai", "sona", "chahiye", "lelo", "ka gold", "rupay")
+            token in normalized
+            for token in (
+                "bhai",
+                "sona",
+                "chahiye",
+                "lelo",
+                "ka gold",
+                "rupay",
+                "mere ",
+                "meri ",
+                " mein",
+            )
         )
         or any("\u0900" <= char <= "\u097f" for char in text)
         else Language.EN
@@ -34,6 +46,36 @@ def route_message(text: str) -> RouteDecision:
         return RouteDecision(Intent.ABUSE, language, security_event=guard.reason)
     if any(word in normalized for word in ("cab", "taxi", "airport")):
         return RouteDecision(Intent.OFF_TOPIC, language)
+    document_cues = (
+        "my document",
+        "my documents",
+        "my doc",
+        "my docs",
+        "uploaded document",
+        "uploaded doc",
+        "my file",
+        "my files",
+        "my notes",
+        "my note",
+        "document says",
+        "document say",
+        "file says",
+        "notes say",
+        "notes says",
+        "my upload",
+        "in my document",
+        "in my file",
+        "in my notes",
+        "mere document",
+        "meri file",
+        "mere file",
+        "mere notes",
+        "document mein",
+        "file mein",
+        "notes mein",
+    )
+    if any(cue in normalized for cue in document_cues):
+        return RouteDecision(Intent.GOLD_QA, language, document_query=True)
     if (
         "itr" in normalized
         or "income tax" in normalized
