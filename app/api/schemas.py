@@ -24,7 +24,7 @@ class PurchaseConfirmRequest(StrictModel):
 class SipPreviewRequest(StrictModel):
     total_inr: str = Field(min_length=1, max_length=24)
     frequency: Frequency
-    start_date: date | None = None
+    start_date: date | None = Field(default=None, strict=False)
     anchor_day: int | None = Field(default=None, ge=1, le=31)
 
 
@@ -34,3 +34,8 @@ class SipConfirmRequest(StrictModel):
 
 class SipTransitionRequest(StrictModel):
     expected_version: int = Field(ge=1)
+
+
+class ChatRequest(StrictModel):
+    message: str = Field(min_length=1, max_length=1000)
+    conversation_id: str | None = Field(default=None, min_length=1, max_length=64)
