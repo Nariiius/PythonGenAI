@@ -38,6 +38,12 @@ def test_hindi_script_is_normalized_and_detected():
     assert decision.amount == 1000
 
 
+def test_gold_and_fd_comparison_is_explicitly_deterministic():
+    decision = route_message("Should I buy gold or put it in an FD?")
+    assert decision.intent == Intent.GOLD_QA
+    assert decision.comparison is True
+
+
 @pytest.mark.parametrize(
     "message",
     [

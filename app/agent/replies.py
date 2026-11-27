@@ -38,6 +38,13 @@ CHECKOUT_SOURCE = Citation(
     date(2026, 11, 27),
     "A purchase quote uses the displayed buy rate and includes applicable GST.",
 )
+RBI_TERM_DEPOSIT_SOURCE = Citation(
+    "rbi-term-deposits",
+    "RBI FAQ on term deposits",
+    "https://rbi.org.in/commonman/English/Scripts/FAQs.aspx?Id=325",
+    date(2026, 11, 27),
+    "Premature withdrawal is subject to the deposit contract and may include a penalty.",
+)
 
 
 def draft_reply(services, caller: Caller, decision: RouteDecision, text: str) -> DraftTurn:
@@ -72,6 +79,20 @@ def draft_reply(services, caller: Caller, decision: RouteDecision, text: str) ->
             decision.language,
             "answered",
             citations=(INCOME_TAX_SOURCE,),
+        )
+
+    if decision.comparison:
+        reply = (
+            "Gold ki value market ke saath badalti hai; digital-gold purchase mein GST aur buy/sell spread hota hai. FD ka interest aur tenure bank/product ke terms par depend karta hai; jaldi nikaalne par payout badal sakta hai ya penalty lag sakti hai. Kaunsa fit hai, yeh aapke time horizon, liquidity needs aur risk tolerance par depend karta hai. Digital gold SEBI-regulated nahi hai; yeh personalized investment advice nahi hai."
+            if hinglish
+            else "Gold's value moves with the market; a digital-gold purchase includes GST and a buy/sell spread. An FD's interest and term depend on the bank and product; early withdrawal can change the payout or carry a penalty. Which fits depends on your time horizon, liquidity needs and risk tolerance. Digital gold is not SEBI-regulated, and this isn't personalized investment advice."
+        )
+        return DraftTurn(
+            reply,
+            Intent.GOLD_QA,
+            decision.language,
+            "answered",
+            citations=(SEBI_SOURCE, CHECKOUT_SOURCE, RBI_TERM_DEPOSIT_SOURCE),
         )
 
     if decision.intent == Intent.PRICE_QUOTE:
