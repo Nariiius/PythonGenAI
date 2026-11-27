@@ -64,3 +64,17 @@ def test_tax_followups_use_the_current_quote_even_without_keys(client, buyer_a):
         assert f"₹{tax} GST" in answer["reply"]
         assert answer["actions"] == [] and answer["model_mode"] == "offline"
         assert say("And how much is the tax on that?")["idempotent_replay"]
+
+
+def test_after_a_purchase_the_assistant_points_to_the_actual_ledger(client, buyer_a, db):
+    proposal = chat(client, buyer_a, "Buy gold worth 200")["proposal"]
+    receipt = client.post(
+        "/purchases", headers=buyer_a, json={"proposal_id": proposal["proposal_id"]}
+    )
+    assert receipt.status_code == 201
+    answer = chat(client, buyer_a, "Where can I see my purchases?")
+    assert "Ledger" in answer["reply"] and "Refresh" in answer["reply"]
+    assert answer["model_mode"] == "offline" and answer["actions"] == []
+    decline = chat(client, buyer_a, "don't buy anything")
+    assert decline["outcome"] == "clarification" and decline["actions"] == []
+    assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 1

@@ -59,7 +59,7 @@ _KEEP_VERBATIM = {"confirmation_requires_button", "multiple_requests"}
 def _model_task(decision, draft: DraftTurn) -> str | None:
     """Which model job, if any, may word this reply. Actions and private data never qualify."""
     if (
-        decision.note == "quote_tax"
+        decision.note in {"quote_tax", "ledger_help"}
         or decision.document_query
         or draft.actions
         or draft.reason_code in _KEEP_VERBATIM

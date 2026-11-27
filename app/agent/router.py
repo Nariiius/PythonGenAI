@@ -52,7 +52,7 @@ _THANKS = {
 }  # fmt: skip
 _NEVERMIND = {
     "no cancel that", "cancel that", "cancel it", "never mind", "nevermind", "forget it",
-    "leave it", "no thanks", "no thank you", "dont buy", "dont buy it", "stop", "not now",
+    "leave it", "no thanks", "no thank you", "dont buy", "dont buy it", "dont buy anything", "stop", "not now",
     "maybe later", "later", "no", "nope", "nahi", "rehne do", "chhodo",
 }  # fmt: skip
 _CONFIRM_FILLER = frozenset("yes yeah yep ok okay please then so and now".split())
@@ -161,6 +161,12 @@ def route_message(text: str) -> RouteDecision:
         and "tax" in normalized
     ):
         return RouteDecision(Intent.TAX_OR_FINANCE_OOB, language)
+    if re.search(
+        r"\b(?:where (?:can|do) i (?:see|find|check|view)|show me|how (?:do|can) i (?:check|see))"
+        r" (?:my |the )?(?:past |previous )?(?:purchases|purchase history|transactions|ledger|balance|holdings)\b",
+        normalized,
+    ):
+        return RouteDecision(Intent.GOLD_QA, language, note="ledger_help")
     if re.search(r"\bsips?\b", normalized) and is_sip_question(normalized):
         return RouteDecision(Intent.GOLD_QA, language, note="sip_question")
     if (

@@ -104,6 +104,16 @@ def draft_reply(
             reason_code=decision.security_event,
         )
 
+    if decision.note == "ledger_help":
+        return DraftTurn(
+            "Your Account mein Ledger kholiye. Refresh karne par confirmed purchases aur SIP instalments dikhenge."
+            if hinglish
+            else "Look under Your Account in the Ledger. Select Refresh to see your recorded purchases and SIP instalments.",
+            decision.intent,
+            decision.language,
+            "answered",
+        )
+
     if decision.intent == Intent.OFF_TOPIC:
         reply = (
             "Main is request mein help nahi kar sakta. Digital gold ya savings par sawaal pooch sakte hain."
