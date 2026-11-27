@@ -123,3 +123,88 @@ def test_generator_close_releases_client():
     )
     generator.close()
     assert client.closed is True
+
+
+class SequencedModels:
+    def __init__(self, outcomes):
+        self.outcomes = dict(outcomes)
+        self.calls = []
+
+    def generate_content(self, **kwargs):
+        self.calls.append(kwargs)
+        outcome = self.outcomes[kwargs["model"]]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def make_generator(models, **overrides):
+    options = {
+        "api_key": "secret",
+        "model": "primary",
+        "timeout_seconds": 2,
+        "max_output_tokens": 400,
+        "fallback_models": ("backup", "last"),
+        "client": SimpleNamespace(models=models),
+    }
+    return GeminiFlashTextGenerator(**(options | overrides))
+
+
+def reply(text):
+    return SimpleNamespace(text=text, model_version=None, usage_metadata=None)
+
+
+def test_busy_primary_model_falls_through_to_the_next_one():
+    models = SequencedModels(
+        {"primary": RuntimeError("503 PRIVATE"), "backup": reply("Fine answer."), "last": None}
+    )
+    result = make_generator(models).answer(
+        message="Is gold safe?", language="en", facts=["risk: x"], previous_reply=None
+    )
+    assert result.text == "Fine answer."
+    assert result.model_version == "backup"
+    assert [call["model"] for call in models.calls] == ["primary", "backup"]
+
+
+def test_all_models_failing_raises_without_provider_text():
+    models = SequencedModels(
+        {name: RuntimeError("PRIVATE-BODY") for name in ("primary", "backup", "last")}
+    )
+    with pytest.raises(GeminiGenerationError) as error:
+        make_generator(models).rephrase(message="hi", approved_reply="Hello there.", language="en")
+    assert "PRIVATE-BODY" not in str(error.value)
+    assert len(models.calls) == 3
+
+
+def test_answer_sends_facts_language_and_context_without_tools_or_identity():
+    models = SequencedModels({"primary": reply("ok")})
+    make_generator(models).answer(
+        message="why?", language="hinglish", facts=["gst: 3%"], previous_reply="Earlier reply."
+    )
+    call = models.calls[0]
+    sent = json.loads(call["contents"])
+    assert sent == {
+        "FACTS": ["gst: 3%"],
+        "PREVIOUS_ASSISTANT_REPLY": "Earlier reply.",
+        "language": "hinglish",
+        "user_message": "why?",
+    }
+    assert "tools" not in call["config"]
+    assert call["config"]["thinking_config"] == {"thinking_level": "MINIMAL"}
+    assert "secret" not in call["contents"]
+
+
+def test_a_slow_failure_uses_up_the_budget_so_later_models_are_skipped():
+    import time
+
+    class SlowThenFail(SequencedModels):
+        def generate_content(self, **kwargs):
+            self.calls.append(kwargs)
+            time.sleep(0.05)
+            raise RuntimeError("timeout")
+
+    models = SlowThenFail({})
+    generator = make_generator(models, total_budget_seconds=0.01)
+    with pytest.raises(GeminiGenerationError):
+        generator.answer(message="hi", language="en", facts=[], previous_reply=None)
+    assert [call["model"] for call in models.calls] == ["primary"]

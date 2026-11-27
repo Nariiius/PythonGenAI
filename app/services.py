@@ -68,6 +68,10 @@ def build_services(
             model=settings.gemini_model,
             timeout_seconds=settings.gemini_timeout_seconds,
             max_output_tokens=settings.gemini_max_output_tokens,
+            fallback_models=tuple(
+                name.strip() for name in settings.gemini_fallback_models.split(",") if name.strip()
+            ),
+            total_budget_seconds=settings.gemini_total_budget_seconds,
         )
     if objects is None:
         if settings.object_store == "s3":

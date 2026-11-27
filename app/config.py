@@ -53,10 +53,13 @@ class Settings(BaseSettings):
     live_global_per_hour: int = Field(default=60, ge=1)
 
     gemini_api_key: SecretStr | None = Field(default=None, repr=False)
-    gemini_model: str = "gemini-3.8-flash"
-    gemini_prompt_version: str = "chat-rewrite.v1"
+    gemini_model: str = "gemini-3.1-flash-lite"
+    # Tried in order when the primary model is busy or fails. Comma separated.
+    gemini_fallback_models: str = "gemini-3.5-flash-lite,gemini-3.5-flash"
+    gemini_prompt_version: str = "chat-answer.v2"
     gemini_timeout_seconds: float = Field(default=4.0, gt=0, le=10)
-    gemini_max_output_tokens: int = Field(default=256, ge=16, le=1024)
+    gemini_total_budget_seconds: float = Field(default=9.0, gt=0, le=30)
+    gemini_max_output_tokens: int = Field(default=400, ge=16, le=1024)
     gemini_rate_per_minute: int = Field(default=10, ge=1)
     gemini_global_per_minute: int = Field(default=60, ge=1)
 
