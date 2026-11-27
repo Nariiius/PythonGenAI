@@ -38,6 +38,15 @@ make reset-demo
 
 `make reset-demo` removes the Compose volumes, including the local database, tokens, logs, backups, and object store. Keep anything you need before running it. To inspect a demo token locally, read its file inside the app container, for example `docker compose exec -T app cat /app/data/secrets/buyer_a.token`. Tokens are generated once, kept in mode `0600` files, and stored as hashes in SQLite.
 
+**Try it without a token.** Compose starts with `OPEN_DEMO_ACCESS=true`, so a request can name a demo buyer in a header. This works for `buyer_a` and `buyer_b` only; the operator always needs its token, and a bearer token still works and takes priority:
+
+```sh
+curl -s -H 'X-Demo-User: buyer_a' -H 'Content-Type: application/json' \
+  -d '{"message":"Buy gold worth 500 rupees"}' http://127.0.0.1:8000/chat
+```
+
+The dashboard accepts `buyer_a` in its token box. This is a demo convenience, not authentication: anyone who can reach the port can act as either buyer. Set `OPEN_DEMO_ACCESS=false` to require tokens. The startup log line records the mode as `access_mode`.
+
 For Gemini Flash wording, copy `.env.example` to `.env`, set `GEMINI_API_KEY`, then restart the app. The key is optional. Without it, approved deterministic wording is returned. The model only rewrites safe ordinary gold Q&A or clarification replies; deterministic code selects intent and sources, performs comparisons and money math, and controls all proposals and writes. Private document questions and structured financial actions bypass Gemini.
 
 The configured rate defaults to `₹7,768.00/gram` and is explicitly a demo value, not a live quote. Purchase totals include 3% GST. Prices use a five-minute cache; new transactions fail closed if the provider is unavailable and that cache is expired. See [decisions](DECISION_LOG.md) for the policy and [unfinished work](UNFINISHED.md) for model and deployment limits.

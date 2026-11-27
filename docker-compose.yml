@@ -22,6 +22,9 @@ services:
         required: false
     environment:
       APP_PROFILE: demo
+      # Demo only: lets a request send X-Demo-User: buyer_a instead of a token. Buyers only.
+      # Safe here because the port is bound to 127.0.0.1. Set to false to require tokens.
+      OPEN_DEMO_ACCESS: "true"
       DATA_DIR: /app/data
       LOG_PATH: /app/logs/app.jsonl
       OBJECT_STORE: s3

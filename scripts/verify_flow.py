@@ -19,8 +19,12 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", "data"))
 LOG_PATH = Path(os.environ.get("LOG_PATH", "logs/app.jsonl"))
 
 
-def request(method: str, path: str, *, token: str | None = None, body=None, key=None):
+def request(
+    method: str, path: str, *, token: str | None = None, body=None, key=None, demo_user=None
+):
     headers = {"Accept": "application/json"}
+    if demo_user:
+        headers["X-Demo-User"] = demo_user
     if token:
         headers["Authorization"] = f"Bearer {token}"
     if key:
@@ -66,6 +70,11 @@ def main() -> int:
 
     status, ready = request("GET", "/readyz")
     require(status == 200 and ready["status"] == "ready", "API readiness failed")
+
+    status, me = request("GET", "/me", demo_user="buyer_a")
+    require(status == 200 and me["user_id"] == user_id, "open demo access as buyer_a failed")
+    status, _ = request("GET", "/me", demo_user="operator")
+    require(status == 401, "open demo access must not accept the operator")
 
     status, turn = request(
         "POST", "/chat", token=buyer_token, body={"message": "How does digital gold work?"}
