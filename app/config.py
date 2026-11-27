@@ -59,8 +59,9 @@ class Settings(BaseSettings):
     gemini_prompt_version: str = "chat-answer.v2"
     # The Gemini API rejects client deadlines under 10 seconds.
     gemini_timeout_seconds: float = Field(default=10.0, ge=10, le=30)
-    gemini_attempt_seconds: float = Field(default=5.0, gt=0, le=30)
-    gemini_total_budget_seconds: float = Field(default=12.0, gt=0, le=60)
+    # After this long a second model races the first; the budget caps one whole model call.
+    gemini_hedge_seconds: float = Field(default=2.5, gt=0, le=30)
+    gemini_total_budget_seconds: float = Field(default=8.0, gt=0, le=60)
     gemini_max_output_tokens: int = Field(default=400, ge=16, le=1024)
     gemini_rate_per_minute: int = Field(default=10, ge=1)
     gemini_global_per_minute: int = Field(default=60, ge=1)

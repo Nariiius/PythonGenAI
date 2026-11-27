@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import Any
 
@@ -61,14 +61,14 @@ class GeminiFlashTextGenerator:
         timeout_seconds: float,
         max_output_tokens: int,
         fallback_models: tuple[str, ...] = (),
-        total_budget_seconds: float = 12.0,
-        attempt_seconds: float = 5.0,
+        total_budget_seconds: float = 8.0,
+        hedge_seconds: float = 2.5,
         client: Any = None,
     ) -> None:
         self.models = (model, *[name for name in fallback_models if name and name != model])
         self.max_output_tokens = max_output_tokens
         self.total_budget_seconds = total_budget_seconds
-        self.attempt_seconds = attempt_seconds
+        self.hedge_seconds = hedge_seconds
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="gemini")
         if client is None:
             from google import genai
@@ -93,36 +93,50 @@ class GeminiFlashTextGenerator:
         self, *, instruction: str, payload: dict, temperature: float, json_output: bool = False
     ) -> GeneratedText:
         contents = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        config = {
+            "system_instruction": instruction,
+            "temperature": temperature,
+            "max_output_tokens": self.max_output_tokens,
+            "thinking_config": {"thinking_level": "MINIMAL"},
+        }
+        if json_output:
+            config["response_mime_type"] = "application/json"
         deadline = time.monotonic() + self.total_budget_seconds
-        for name in self.models:
-            if time.monotonic() >= deadline:
-                break
-            config = {
-                "system_instruction": instruction,
-                "temperature": temperature,
-                "max_output_tokens": self.max_output_tokens,
-                "thinking_config": {"thinking_level": "MINIMAL"},
-            }
-            if json_output:
-                config["response_mime_type"] = "application/json"
-            # The API rejects client deadlines under 10s, so a slow model is abandoned here.
+        queue = list(self.models)
+        pending: dict = {}
+
+        def launch() -> None:
+            name = queue.pop(0)
             future = self._pool.submit(
                 self.client.models.generate_content, model=name, contents=contents, config=config
             )
-            try:
-                response = future.result(timeout=self.attempt_seconds)
-            except Exception:
-                continue
-            text = getattr(response, "text", None)
-            if not isinstance(text, str) or not text.strip():
-                continue
-            usage = getattr(response, "usage_metadata", None)
-            return GeneratedText(
-                text=text.strip(),
-                model_version=getattr(response, "model_version", None) or name,
-                input_tokens=getattr(usage, "prompt_token_count", None),
-                output_tokens=getattr(usage, "candidates_token_count", None),
-            )
+            pending[future] = name
+
+        launch()
+        # A slow model gets a backup racing it after hedge_seconds; a failed one is replaced at once.
+        while pending and (remaining := deadline - time.monotonic()) > 0:
+            wait_for = min(self.hedge_seconds, remaining) if queue else remaining
+            done, _ = wait(pending, timeout=wait_for, return_when=FIRST_COMPLETED)
+            for future in done:
+                name = pending.pop(future)
+                try:
+                    response = future.result()
+                except Exception:
+                    continue
+                text = getattr(response, "text", None)
+                if not isinstance(text, str) or not text.strip():
+                    continue
+                for other in pending:
+                    other.cancel()
+                usage = getattr(response, "usage_metadata", None)
+                return GeneratedText(
+                    text=text.strip(),
+                    model_version=getattr(response, "model_version", None) or name,
+                    input_tokens=getattr(usage, "prompt_token_count", None),
+                    output_tokens=getattr(usage, "candidates_token_count", None),
+                )
+            if queue and (not done or not pending) and time.monotonic() < deadline:
+                launch()
         raise GeminiGenerationError("no configured model returned text")
 
     def answer(

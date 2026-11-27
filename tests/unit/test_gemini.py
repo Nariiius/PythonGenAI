@@ -205,10 +205,10 @@ def test_default_deadline_meets_the_apis_ten_second_minimum():
         Settings(gemini_timeout_seconds=4)
 
 
-def test_a_hanging_model_is_abandoned_after_the_attempt_deadline():
+def test_a_slow_model_is_raced_by_the_next_one_after_the_hedge_delay():
     import time
 
-    class Hanging:
+    class Slow:
         def __init__(self):
             self.calls = []
 
@@ -216,16 +216,42 @@ def test_a_hanging_model_is_abandoned_after_the_attempt_deadline():
             self.calls.append(kwargs["model"])
             if kwargs["model"] == "primary":
                 time.sleep(0.5)
+                return reply("Primary was slow.")
             return reply("Backup answered.")
 
-    models = Hanging()
-    generator = make_generator(models, attempt_seconds=0.05, total_budget_seconds=5)
+    models = Slow()
+    generator = make_generator(models, hedge_seconds=0.05, total_budget_seconds=5)
     started = time.monotonic()
     result = generator.answer(message="hi", language="en", facts=[], previous_reply=None)
     assert result.text == "Backup answered."
     assert time.monotonic() - started < 0.4
     assert models.calls == ["primary", "backup"]
     generator.close()
+
+
+def test_a_fast_primary_never_starts_a_backup():
+    models = SequencedModels({"primary": reply("Quick."), "backup": reply("No."), "last": None})
+    result = make_generator(models, hedge_seconds=0.5).answer(
+        message="hi", language="en", facts=[], previous_reply=None
+    )
+    assert result.text == "Quick." and [call["model"] for call in models.calls] == ["primary"]
+
+
+def test_the_total_budget_caps_a_call_when_every_model_hangs():
+    import time
+
+    class Hang(SequencedModels):
+        def generate_content(self, **kwargs):
+            self.calls.append(kwargs["model"])
+            time.sleep(0.6)
+            return reply("too late")
+
+    started = time.monotonic()
+    with pytest.raises(GeminiGenerationError):
+        make_generator(Hang({}), hedge_seconds=0.05, total_budget_seconds=0.2).answer(
+            message="hi", language="en", facts=[], previous_reply=None
+        )
+    assert time.monotonic() - started < 0.5
 
 
 def test_interpret_asks_for_json_labels_only_and_sends_just_the_message():
