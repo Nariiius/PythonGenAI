@@ -19,7 +19,7 @@ from .infra.db import initialize_db, migrate, open_db
 from .infra.document_crypto import load_or_create_key
 from .infra.embeddings import HashingEmbedder, SentenceTransformerEmbedder
 from .infra.logging import EventLogger
-from .infra.objects import LocalObjectStore, S3ObjectStore
+from .infra.objects import LocalObjectStore, ObjectReadiness, S3ObjectStore
 from .infra.prices import ConfiguredPriceProvider
 from .infra.sources import seed_public_sources
 
@@ -39,6 +39,7 @@ class AppServices:
     objects: Any = None
     migrations_dir: Path = MIGRATIONS_DIR
     extras: dict[str, Any] = field(default_factory=dict)
+    object_readiness: ObjectReadiness = field(default_factory=ObjectReadiness)
 
     def emit(self, event_type: str, **kwargs: Any) -> dict[str, Any]:
         return self.logger.emit(event_type, **kwargs)

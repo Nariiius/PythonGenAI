@@ -31,14 +31,18 @@ def readiness(services: AppServices = Depends(get_services)) -> JSONResponse:
     except Exception:
         healthy = False
         version = 0
-    if not healthy:
+    storage_healthy = healthy and services.object_readiness.check(services.objects)
+    if not storage_healthy:
+        message = (
+            "Document storage is not ready." if healthy else "The local database is not ready."
+        )
         return JSONResponse(
             status_code=503,
             content={
                 "status": "not_ready",
                 "error": {
                     "code": "not_ready",
-                    "message": "The local database is not ready.",
+                    "message": message,
                     "details": {"schema_version": version},
                 },
             },
