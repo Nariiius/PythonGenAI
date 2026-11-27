@@ -75,15 +75,17 @@ def draft_reply(
 
     if decision.intent == Intent.OFF_TOPIC:
         reply = (
-            "Main cab book nahi kar sakta, but gold ya savings ke baare mein help kar sakta hoon."
-            if "cab" in text.casefold() or "airport" in text.casefold()
+            "Main is request mein help nahi kar sakta. Digital gold ya savings par sawaal pooch sakte hain."
+            if hinglish
             else "I can help with digital gold and savings questions, but not that request."
         )
         return DraftTurn(reply, decision.intent, decision.language, "declined")
 
     if decision.intent == Intent.TAX_OR_FINANCE_OOB:
         return DraftTurn(
-            "ITR ki last date assessment year aur filing category par depend karti hai. Current due date official Income Tax e-Filing portal par verify karein.",
+            "ITR ki last date assessment year aur filing category par depend karti hai. Current due date official Income Tax e-Filing portal par check karein."
+            if hinglish
+            else "The ITR deadline depends on the assessment year and filing category. Check the Income Tax Department’s e-Filing portal for the applicable date.",
             decision.intent,
             decision.language,
             "answered",
@@ -116,11 +118,13 @@ def draft_reply(
 
     if decision.intent == Intent.PRICE_QUOTE:
         try:
-            amount = parse_amount(
-                format(decision.amount, "f"),
-                minimum=services.settings.min_purchase_inr,
-                maximum=services.settings.max_purchase_inr,
-            )
+            amount = None
+            if decision.amount is not None:
+                amount = parse_amount(
+                    format(decision.amount, "f"),
+                    minimum=services.settings.min_purchase_inr,
+                    maximum=services.settings.max_purchase_inr,
+                )
             price = fetch_price(
                 services, purpose="info", request_id=request_id, user_id=caller.user_id
             )
@@ -135,8 +139,12 @@ def draft_reply(
                     price=price,
                     reason_code="price_unavailable",
                 )
-            breakdown = calculate_purchase(
-                amount, price.price_inr_per_gram, maximum=services.settings.max_purchase_inr
+            breakdown = (
+                calculate_purchase(
+                    amount, price.price_inr_per_gram, maximum=services.settings.max_purchase_inr
+                )
+                if amount is not None
+                else None
             )
         except DomainError as exc:
             return DraftTurn(
@@ -146,12 +154,23 @@ def draft_reply(
                 "clarification",
                 reason_code=exc.code,
             )
-        qualifier = " (stale quote)" if price.price_stale else ""
-        reply = (
-            f"₹{amount:.2f} ka approx {breakdown.grams:.4f} g milega: gold ₹{breakdown.gold_value_inr:.2f} + GST ₹{breakdown.gst_inr:.2f}. Rate ₹{price.price_inr_per_gram:.2f}/g, observed {price.observed_at.isoformat()}{qualifier}."
-            if hinglish
-            else f"At ₹{price.price_inr_per_gram:.2f}/g, ₹{amount:.2f} buys about {breakdown.grams:.4f} g: ₹{breakdown.gold_value_inr:.2f} gold value plus ₹{breakdown.gst_inr:.2f} GST. Rate observed {price.observed_at.isoformat()}{qualifier}."
+        qualifier = (
+            " (stale cached quote)"
+            if price.price_stale
+            else (" (cached quote)" if price.price_source == "cache_within_lock" else "")
         )
+        if breakdown is None:
+            reply = (
+                f"Demo gold ka buy rate ₹{price.price_inr_per_gram:.2f}/g hai. Rate ka timestamp {price.observed_at.isoformat()}{qualifier}."
+                if hinglish
+                else f"The demo gold buy rate is ₹{price.price_inr_per_gram:.2f}/g, observed {price.observed_at.isoformat()}{qualifier}."
+            )
+        else:
+            reply = (
+                f"₹{amount:.2f} ka approx {breakdown.grams:.4f} g milega: gold ₹{breakdown.gold_value_inr:.2f} + GST ₹{breakdown.gst_inr:.2f}. Rate ₹{price.price_inr_per_gram:.2f}/g, observed {price.observed_at.isoformat()}{qualifier}."
+                if hinglish
+                else f"At ₹{price.price_inr_per_gram:.2f}/g, ₹{amount:.2f} buys about {breakdown.grams:.4f} g: ₹{breakdown.gold_value_inr:.2f} gold value plus ₹{breakdown.gst_inr:.2f} GST. Rate observed {price.observed_at.isoformat()}{qualifier}."
+            )
         return DraftTurn(
             reply,
             decision.intent,
@@ -198,7 +217,9 @@ def draft_reply(
     if decision.intent == Intent.SIP_INTENT:
         if decision.amount is None or decision.frequency is None:
             return DraftTurn(
-                "Please share the rupee amount and daily, weekly or monthly frequency.",
+                "Rupees mein amount aur daily, weekly ya monthly frequency batayein."
+                if hinglish
+                else "Please share the rupee amount and daily, weekly or monthly frequency.",
                 decision.intent,
                 decision.language,
                 "clarification",

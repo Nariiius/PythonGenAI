@@ -111,6 +111,16 @@ def route_message(text: str) -> RouteDecision:
     )
     if amount is not None and is_quote_question and _GOLD.search(normalized):
         return RouteDecision(Intent.PRICE_QUOTE, language, amount)
+    if (
+        _GOLD.search(normalized)
+        and not _PURCHASE_VERB.search(normalized)
+        and re.search(r"\b(?:price|rate|per gram|daam|bhaav)\b", normalized)
+        and (
+            re.search(r"\b(?:today|now|what|kitna|kya|aaj)\b", normalized)
+            or normalized.strip(" ?") in {"gold price", "gold rate", "sona ka rate"}
+        )
+    ):
+        return RouteDecision(Intent.PRICE_QUOTE, language)
     clauses = re.split(r"[,;](?![0-9])|[!?]|\b(?:and|but|aur)\b", normalized)
     if (
         not _NEGATED.search(normalized)

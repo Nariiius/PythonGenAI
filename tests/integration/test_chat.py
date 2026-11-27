@@ -310,3 +310,26 @@ def test_chat_applies_owned_saved_language_and_detail_preferences(client, buyer_
     fresh_headers = {**buyer_a, "Idempotency-Key": "after-language-erasure"}
     after = client.post("/chat", headers=fresh_headers, json={"message": "gold"}).json()
     assert after["language"] == "en"
+
+
+@pytest.mark.parametrize(
+    ("message", "language", "intent", "fragment"),
+    [
+        ("Book me a cab to the airport", "en", "off_topic", "digital gold"),
+        ("Bhai cab book kar do", "hinglish", "off_topic", "sawaal"),
+        ("What is the last date for ITR filing?", "en", "tax_or_finance_oob", "assessment year"),
+        ("Bhai ITR ki last date?", "hinglish", "tax_or_finance_oob", "filing category par"),
+        ("Start a SIP of ₹250", "en", "sip_intent", "frequency"),
+        ("Bhai SIP ₹250 chahiye", "hinglish", "sip_intent", "frequency batayein"),
+        ("What is today's gold price per gram?", "en", "price_quote", "₹7768.00/g"),
+        ("Bhai aaj sona ka rate kya hai?", "hinglish", "price_quote", "₹7768.00/g"),
+    ],
+)
+def test_chat_visible_reply_and_language(client, buyer_a, message, language, intent, fragment):
+    turn = client.post("/chat", headers=buyer_a, json={"message": message}).json()
+    assert (turn["language"], turn["intent"]) == (language, intent)
+    assert fragment in turn["reply"]
+    assert turn["actions"] == []
+    if intent == "price_quote":
+        assert turn["price"]["price_inr_per_gram"] == "7768.00"
+        assert turn["quote"] is None

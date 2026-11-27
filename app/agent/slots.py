@@ -18,7 +18,9 @@ _GROUPED = re.compile(r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})*,[0-
 _FOREIGN_CURRENCY = re.compile(
     r"\b(?:usd|eur|gbp|jpy|aud|cad|aed|dollars?|euros?|pounds?|yen|dirhams?)(?=\b|[0-9])"
 )
-_WEIGHT_UNIT = re.compile(r"\s*-?\s*(?:g|gms?|grams?|kgs?|kilograms?|oz|ounces?|tolas?)\b")
+_WEIGHT_UNIT = re.compile(
+    r"\s*(?:(?:-|/|per)\s*)?(?:g|gms?|grams?|kgs?|kilograms?|oz|ounces?|tolas?)\b"
+)
 _ISO_DATE = re.compile(r"\b[0-9]{4}-[0-9]{2}-[0-9]{2}\b")
 _ANCHOR_DAY = re.compile(r"\b(?:from|on|day)\s+(?:the\s+)?([0-9]{1,2})(?:st|nd|rd|th)?\b")
 
@@ -77,10 +79,7 @@ def sip_date_slots(text: str, today: date) -> tuple[date | None, int | None]:
     dates = _ISO_DATE.findall(normalized)
     relatives = _RELATIVE_SIP_START.findall(normalized)
     anchor = anchor_day_slot(text)
-    if (
-        len(dates) + len(relatives) <= 1
-        and not re.search(r"\b(?:kal|parso)\b", normalized)
-    ):
+    if len(dates) + len(relatives) <= 1 and not re.search(r"\b(?:kal|parso)\b", normalized):
         if dates:
             try:
                 return date.fromisoformat(dates[0]), anchor
