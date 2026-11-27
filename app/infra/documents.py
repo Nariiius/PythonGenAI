@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import secrets
 import time
 import uuid
@@ -11,7 +12,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from ..domain.clock import utc_now_iso
-from ..domain.idempotency import ReplayIntent, apply_replay, find_replay, save_result
+from ..domain.idempotency import ReplayIntent, apply_replay, erase_scope, find_replay, save_result
 from ..domain.types import Caller, DomainError
 from .db import write_tx
 from .document_crypto import decrypt_document, encrypt_document
@@ -280,3 +281,119 @@ def download_document(services, caller: Caller, document_id: str) -> tuple[dict,
     if visible is None:
         raise DomainError("not_found", "Document not found.", status=404)
     return _document_payload(visible), content
+
+
+def delete_document(
+    services,
+    caller: Caller,
+    document_id: str,
+    intent: ReplayIntent,
+    *,
+    request_id: str,
+) -> tuple[dict, bool]:
+    now = services.clock.now()
+    now_iso = utc_now_iso(now)
+    with document_lock(services):
+        with write_tx(services.connect) as conn:
+            replay = find_replay(conn, intent, now)
+            if replay:
+                return apply_replay(replay.payload), True
+            row = conn.execute(
+                """SELECT object_key FROM documents WHERE document_id=? AND owner_user_id=?
+                   AND status='active' AND expires_at>?""",
+                (document_id, caller.user_id, now_iso),
+            ).fetchone()
+            if row is None:
+                raise DomainError("not_found", "Document not found.", status=404)
+            object_key = row["object_key"]
+            linked_turns = conn.execute(
+                "SELECT turn_id FROM turn_documents WHERE document_id=?", (document_id,)
+            ).fetchall()
+            turn_ids = {item["turn_id"] for item in linked_turns}
+            if turn_ids:
+                replays = conn.execute(
+                    """SELECT key_digest,response_json FROM idempotency_records
+                       WHERE owner_user_id=? AND operation='chat.turn' AND erased=0""",
+                    (caller.user_id,),
+                ).fetchall()
+                for item in replays:
+                    response = json.loads(item["response_json"] or "{}")
+                    if response.get("turn_id") in turn_ids:
+                        conn.execute(
+                            """UPDATE idempotency_records SET erased=1,response_json=NULL
+                               WHERE owner_user_id=? AND operation='chat.turn' AND key_digest=?""",
+                            (caller.user_id, item["key_digest"]),
+                        )
+                for turn_id in turn_ids:
+                    conn.execute(
+                        "DELETE FROM turns WHERE turn_id=? AND owner_user_id=?",
+                        (turn_id, caller.user_id),
+                    )
+            conn.execute("DELETE FROM chunks WHERE document_id=?", (document_id,))
+            conn.execute(
+                "UPDATE documents SET status='deleted',deleted_at=? WHERE document_id=?",
+                (now_iso, document_id),
+            )
+            conn.execute(
+                """INSERT INTO document_jobs(document_id,state,request_digest,created_at)
+                   VALUES (?,'cleanup',?,?) ON CONFLICT(document_id) DO UPDATE SET
+                   state='cleanup',request_digest=excluded.request_digest,
+                   last_error_code=NULL""",
+                (document_id, intent.request_digest, now_iso),
+            )
+            erase_scope(conn, scope_kind="document", scope_id=document_id)
+            pending_payload = {
+                "document_id": document_id,
+                "deleted": True,
+                "cleanup_pending": True,
+            }
+            save_result(
+                conn,
+                intent,
+                pending_payload,
+                now,
+                expires_at=None if intent.explicit else now + timedelta(seconds=60),
+            )
+            from .audit import record
+
+            record(
+                conn,
+                event_type="document_deleted",
+                request_id=request_id,
+                user_id=caller.user_id,
+                occurred_at=now,
+                fields={"document_id": document_id, "status": "deleted"},
+            )
+
+        try:
+            services.objects.delete(object_key)
+        except Exception:
+            with suppress(Exception), write_tx(services.connect) as conn:
+                conn.execute(
+                    """UPDATE document_jobs SET attempts=attempts+1,
+                       last_error_code='object_delete_failed' WHERE document_id=?""",
+                    (document_id,),
+                )
+            payload = pending_payload
+        else:
+            payload = {**pending_payload, "cleanup_pending": False}
+            with write_tx(services.connect) as conn:
+                conn.execute("DELETE FROM document_jobs WHERE document_id=?", (document_id,))
+                conn.execute(
+                    """UPDATE idempotency_records SET response_json=?
+                       WHERE owner_user_id=? AND operation=? AND key_digest=? AND erased=0""",
+                    (
+                        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+                        intent.owner_user_id,
+                        intent.operation,
+                        intent.key_digest,
+                    ),
+                )
+    services.logger.emit(
+        "document_deleted",
+        request_id=request_id,
+        user_id=caller.user_id,
+        document_id=document_id,
+        status="cleanup_pending" if payload["cleanup_pending"] else "deleted",
+    )
+    return {**payload, "idempotent_replay": False}, False
