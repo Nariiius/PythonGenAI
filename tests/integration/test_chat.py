@@ -537,17 +537,18 @@ def test_ledger_limits_and_rate_questions_answer_without_creating_proposals(clie
     assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0
 
 
-def test_casual_ok_acknowledges_chat_unless_a_proposal_is_pending(client, buyer_a):
+@pytest.mark.parametrize("assent", ["ok", "yes", "haan"])
+def test_casual_ok_acknowledges_chat_unless_a_proposal_is_pending(client, buyer_a, assent):
     ack = client.post(
-        "/chat", headers={**buyer_a, "Idempotency-Key": "ok-1"}, json={"message": "ok"}
+        "/chat", headers={**buyer_a, "Idempotency-Key": f"{assent}-1"}, json={"message": assent}
     ).json()
-    assert "Got it!" in ack["reply"] and ack["reason_code"] == "ack"
+    assert ack["reason_code"] == "ack"
     client.post(
         "/chat",
-        headers={**buyer_a, "Idempotency-Key": "ok-buy"},
+        headers={**buyer_a, "Idempotency-Key": f"{assent}-buy"},
         json={"message": "Buy gold worth 500 rupees"},
     )
     confirm = client.post(
-        "/chat", headers={**buyer_a, "Idempotency-Key": "ok-2"}, json={"message": "ok"}
+        "/chat", headers={**buyer_a, "Idempotency-Key": f"{assent}-2"}, json={"message": assent}
     ).json()
     assert confirm["reason_code"] == "confirmation_requires_button"

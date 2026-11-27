@@ -197,3 +197,21 @@ def test_learning_about_a_sip_answers_the_question_before_discussing_setup(
     assert second["reply"] == generator.answer_text
     assert generator.answers[-1]["previous_reply"] == first["reply"]
     assert second["actions"] == []
+
+
+def test_yes_and_ok_stay_conversational_with_gemini_unless_a_proposal_is_pending(
+    client, buyer_a, services
+):
+    generator = FakeGenerator(
+        answer="Would you like to know how much gold a specific rupee amount buys?",
+        rephrase="Got it! Ask me about digital gold or share a rupee amount anytime.",
+    )
+    services.text_generator = generator
+    ok_turn = chat(client, buyer_a, "ok")
+    assert ok_turn["model_mode"] == "model_assisted" and ok_turn["reason_code"] == "ack"
+    asked = chat(client, buyer_a, "Can I sell my gold?")
+    assert asked["model_mode"] == "model_assisted"
+    follow = chat(client, buyer_a, "yes")
+    assert follow["model_mode"] == "model_assisted"
+    assert follow["reason_code"] != "confirmation_requires_button"
+    assert generator.answers[-1]["previous_reply"] == asked["reply"]
