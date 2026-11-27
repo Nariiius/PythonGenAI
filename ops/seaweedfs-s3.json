@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "simplify-local",
+      "credentials": [
+        {
+          "accessKey": "simplify-local",
+          "secretKey": "local-only-not-for-production"
+        }
+      ],
+      "actions": ["Admin", "Read", "List", "Write", "Tagging"]
+    }
+  ]
+}
