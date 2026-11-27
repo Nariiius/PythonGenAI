@@ -1,0 +1,108 @@
+"""Local multilingual embeddings, bounded chunking and SQLite vector encoding."""
+
+from __future__ import annotations
+
+import math
+import struct
+from collections.abc import Sequence
+from typing import Any, Protocol
+
+
+class Embedder(Protocol):
+    dimension: int
+
+    def encode(self, texts: Sequence[str]) -> list[tuple[float, ...]]: ...
+
+
+def _decode_tokens(tokens: Sequence[Any], tokenizer: Any) -> str:
+    if tokenizer is None:
+        return " ".join(tokens)
+    return tokenizer.decode(tokens, skip_special_tokens=True).strip()
+
+
+def chunk_text(
+    text: str,
+    tokenizer: Any = None,
+    *,
+    max_tokens: int = 96,
+    overlap: int = 16,
+    max_chunks: int = 96,
+) -> list[str]:
+    if max_tokens < 1 or overlap < 0 or overlap >= max_tokens or max_chunks < 1:
+        raise ValueError("chunk limits are invalid")
+    tokens = text.split() if tokenizer is None else tokenizer.encode(text, add_special_tokens=False)
+    chunks = []
+    step = max_tokens - overlap
+    for start in range(0, len(tokens), step):
+        chunk = _decode_tokens(tokens[start : start + max_tokens], tokenizer)
+        if chunk:
+            chunks.append(chunk)
+        if start + max_tokens >= len(tokens) or len(chunks) >= max_chunks:
+            break
+    return chunks
+
+
+def pack_vector(vector: Sequence[float], *, dimension: int) -> bytes:
+    if len(vector) != dimension or dimension < 1:
+        raise ValueError("embedding dimension mismatch")
+    values = tuple(float(value) for value in vector)
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("embedding values must be finite")
+    return struct.pack(f"<{dimension}f", *values)
+
+
+def unpack_vector(blob: bytes, *, dimension: int) -> tuple[float, ...]:
+    if dimension < 1 or len(blob) != dimension * 4:
+        raise ValueError("stored embedding has an invalid size")
+    values = struct.unpack(f"<{dimension}f", blob)
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("stored embedding has non-finite values")
+    return values
+
+
+class SentenceTransformerEmbedder:
+    """CPU-only embedder that refuses network model downloads at runtime."""
+
+    def __init__(
+        self,
+        model_path: str,
+        *,
+        dimension: int = 384,
+        model: Any = None,
+    ) -> None:
+        if dimension < 1:
+            raise ValueError("embedding dimension must be positive")
+        self.dimension = dimension
+        if model is None:
+            from sentence_transformers import SentenceTransformer
+
+            model = SentenceTransformer(
+                model_path,
+                device="cpu",
+                local_files_only=True,
+                trust_remote_code=False,
+                model_kwargs={"use_safetensors": True},
+            )
+        actual_dimension = model.get_sentence_embedding_dimension()
+        if actual_dimension != dimension:
+            raise ValueError("configured embedding dimension does not match the local model")
+        self.model = model
+        self.tokenizer = model.tokenizer
+
+    def encode(self, texts: Sequence[str]) -> list[tuple[float, ...]]:
+        if not texts:
+            return []
+        result = self.model.encode(
+            list(texts),
+            batch_size=32,
+            show_progress_bar=False,
+            convert_to_numpy=True,
+            normalize_embeddings=True,
+        )
+        rows = result.tolist() if hasattr(result, "tolist") else result
+        vectors = [tuple(float(value) for value in row) for row in rows]
+        if len(vectors) != len(texts):
+            raise ValueError("embedding model returned an unexpected number of vectors")
+        for vector in vectors:
+            pack_vector(vector, dimension=self.dimension)
+        return vectors
