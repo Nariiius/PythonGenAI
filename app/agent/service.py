@@ -27,6 +27,7 @@ from ..infra.budgets import take_budget
 from ..infra.db import read_tx, write_tx
 from ..infra.history import LIVE_TURN_DOCUMENTS
 from ..services import AppServices
+from .answer_guard import validate_answer, validate_rephrase, with_disclosure
 from .context import (
     latest_offer_id,
     next_choice,
@@ -35,7 +36,7 @@ from .context import (
     resolve_choice,
     resolve_language,
 )
-from .gemini import validate_generated_reply
+from .facts import fact_texts
 from .replies import draft_reply
 from .retrieval import retrieve
 from .router import route_message
@@ -44,6 +45,29 @@ from .slots import sip_date_slots
 
 def _safe_message(intent: str, text: str) -> str:
     return f"{intent} chars={len(text)}"
+
+
+def _model_task(decision, draft: DraftTurn) -> str | None:
+    """Which model job, if any, may word this reply. Actions and private data never qualify."""
+    if decision.document_query or draft.actions:
+        return None
+    if draft.intent == Intent.GOLD_QA and draft.outcome == "answered":
+        return "answer"
+    return None
+
+
+def _model_fallback(services, caller, request_id, status, error_code, started, version=None):
+    services.logger.emit(
+        "model_fallback",
+        request_id=request_id,
+        user_id=caller.user_id,
+        model_mode="offline_fallback",
+        model_version=version or services.settings.gemini_model,
+        prompt_version=services.settings.gemini_prompt_version,
+        latency_ms=round((time.perf_counter() - started) * 1000),
+        status=status,
+        error_code=error_code,
+    )
 
 
 def _generate_conversational_reply(
@@ -55,12 +79,15 @@ def _generate_conversational_reply(
     *,
     now,
     request_id: str,
+    previous_reply: str | None = None,
 ) -> tuple[DraftTurn, str]:
-    if decision.comparison or decision.document_query or draft.intent != Intent.GOLD_QA:
+    task = _model_task(decision, draft)
+    if task is None:
         return draft, "offline"
     generator = services.text_generator
     if generator is None:
         return draft, "offline_fallback"
+    started = time.perf_counter()
     try:
         budget = take_budget(
             services,
@@ -72,75 +99,62 @@ def _generate_conversational_reply(
             window_seconds=60,
         )
     except DomainError:
-        services.logger.emit(
-            "model_fallback",
-            request_id=request_id,
-            user_id=caller.user_id,
-            model_mode="offline_fallback",
-            status="budget_unavailable",
-            error_code="model_budget_unavailable",
+        _model_fallback(
+            services, caller, request_id, "budget_unavailable", "model_budget_unavailable", started
         )
         return draft, "offline_fallback"
     if not budget.allowed:
-        services.logger.emit(
-            "model_fallback",
-            request_id=request_id,
-            user_id=caller.user_id,
-            model_mode="offline_fallback",
-            status="budget_exhausted",
-            error_code="model_budget_exhausted",
+        _model_fallback(
+            services, caller, request_id, "budget_exhausted", "model_budget_exhausted", started
         )
         return draft, "offline_fallback"
 
-    started = time.perf_counter()
+    language = draft.language.value
     try:
-        generated = generator.generate(
-            message=message,
-            approved_reply=draft.reply,
-            intent=draft.intent.value,
-            language=draft.language.value,
-        )
-        latency_ms = round((time.perf_counter() - started) * 1000)
-        opener = validate_generated_reply(generated.text, language=draft.language.value)
-        if opener is None:
-            services.logger.emit(
-                "model_fallback",
-                request_id=request_id,
-                user_id=caller.user_id,
-                model_mode="offline_fallback",
-                model_version=generated.model_version,
-                prompt_version=services.settings.gemini_prompt_version,
-                latency_ms=latency_ms,
-                status="output_rejected",
-                error_code="model_output_rejected",
+        if task == "answer":
+            facts = fact_texts()
+            generated = generator.answer(
+                message=message,
+                language=language,
+                facts=facts,
+                previous_reply=previous_reply,
             )
-            return draft, "offline_fallback"
-        services.logger.emit(
-            "model_attempted",
-            request_id=request_id,
-            user_id=caller.user_id,
-            model_mode="model_assisted",
-            model_version=generated.model_version,
-            prompt_version=services.settings.gemini_prompt_version,
-            latency_ms=latency_ms,
-            token_usage={"input": generated.input_tokens, "output": generated.output_tokens},
-            status="completed",
-        )
-        return replace(draft, reply=f"{opener} {draft.reply}"), "model_assisted"
+            text = validate_answer(generated.text, user_message=message, facts="\n".join(facts))
+            if text is not None:
+                text = with_disclosure(text, language)
+        else:
+            generated = generator.rephrase(
+                message=message, approved_reply=draft.reply, language=language
+            )
+            text = validate_rephrase(generated.text, approved=draft.reply)
     except Exception:
-        latency_ms = round((time.perf_counter() - started) * 1000)
-        services.logger.emit(
-            "model_fallback",
-            request_id=request_id,
-            user_id=caller.user_id,
-            model_mode="offline_fallback",
-            model_version=services.settings.gemini_model,
-            prompt_version=services.settings.gemini_prompt_version,
-            latency_ms=latency_ms,
-            status="provider_error",
-            error_code="model_unavailable",
+        _model_fallback(
+            services, caller, request_id, "provider_error", "model_unavailable", started
         )
         return draft, "offline_fallback"
+    if text is None:
+        _model_fallback(
+            services,
+            caller,
+            request_id,
+            "output_rejected",
+            "model_output_rejected",
+            started,
+            generated.model_version,
+        )
+        return draft, "offline_fallback"
+    services.logger.emit(
+        "model_attempted",
+        request_id=request_id,
+        user_id=caller.user_id,
+        model_mode="model_assisted",
+        model_version=generated.model_version,
+        prompt_version=services.settings.gemini_prompt_version,
+        latency_ms=round((time.perf_counter() - started) * 1000),
+        token_usage={"input": generated.input_tokens, "output": generated.output_tokens},
+        status="completed",
+    )
+    return replace(draft, reply=text), "model_assisted"
 
 
 def _answer_document_query(
@@ -433,7 +447,13 @@ def chat_turn(
             services, caller, decision, draft, message, request_id=request_id
         )
     draft, model_mode = _generate_conversational_reply(
-        services, caller, message, decision, draft, now=now, request_id=request_id
+        services,
+        caller,
+        message,
+        decision,
+        draft,
+        now=now,
+        request_id=request_id,
     )
     purchase_terms = None
     sip_request = None

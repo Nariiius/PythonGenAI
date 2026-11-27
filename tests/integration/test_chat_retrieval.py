@@ -5,9 +5,13 @@ class RecordingGenerator:
     def __init__(self):
         self.calls = []
 
-    def generate(self, **kwargs):
+    def answer(self, **kwargs):
         self.calls.append(kwargs)
-        return GeneratedText("Here’s a quick overview.", "gemini-test")
+        return GeneratedText(
+            "Digital gold can be a hedge, but it carries market risk and no fixed return, "
+            "so think about how long you could hold it.",
+            "gemini-test",
+        )
 
 
 def test_private_document_answer_stays_local_and_deletion_erases_turn_and_replay(
