@@ -1,4 +1,8 @@
-from app.agent.retrieval import lexical_candidates
+from dataclasses import replace
+
+import pytest
+
+from app.agent.retrieval import ChunkHit, lexical_candidates, rank_candidates, semantic_candidates
 from app.domain.clock import utc_now_iso
 from app.domain.idempotency import build_intent
 from app.domain.types import Caller
@@ -89,3 +93,63 @@ def test_lexical_search_returns_approved_public_citation_and_quotes_terms(servic
     assert citation.source_id == "public-aurora"
     assert citation.url == "https://example.test/aurora"
     assert citation.checked_date.isoformat() == "2026-11-27"
+
+
+def test_semantic_search_filters_owner_and_embedding_version(services):
+    buyer_a = _caller(services)
+    buyer_b_conn = services.connect()
+    try:
+        row = buyer_b_conn.execute(
+            "SELECT * FROM users WHERE role='buyer' ORDER BY user_id DESC LIMIT 1"
+        ).fetchone()
+    finally:
+        buyer_b_conn.close()
+    buyer_b = Caller(row["user_id"], row["tenant_id"], row["role"])
+    owned = _upload(services, buyer_a, "semantic-owned", "amber nebula account costs")
+    _upload(services, buyer_b, "semantic-foreign", "amber nebula account costs")
+    query_vector = services.embedder.encode(["amber nebula account costs"])[0]
+    conn = services.connect()
+    try:
+        hits = semantic_candidates(
+            conn,
+            query_vector,
+            owner_user_id=buyer_a.user_id,
+            now_iso=utc_now_iso(services.clock.now()),
+            embedding_version=services.embedder.version,
+            dimension=services.embedder.dimension,
+        )
+        outdated = semantic_candidates(
+            conn,
+            query_vector,
+            owner_user_id=buyer_a.user_id,
+            now_iso=utc_now_iso(services.clock.now()),
+            embedding_version="old-model",
+            dimension=services.embedder.dimension,
+        )
+    finally:
+        conn.close()
+    assert [hit.document_id for hit in hits] == [owned["document_id"]]
+    assert hits[0].semantic_score == pytest.approx(1.0)
+    assert outdated == []
+
+
+def test_hybrid_rank_rewards_both_matches_and_uses_stable_ties():
+    lexical_hit = ChunkHit(1, "public-a", None, "Fees", "annual fees", "/a", "2026-11-27", "v1")
+    semantic_hit = ChunkHit(
+        2, "public-b", None, "Gold costs", "annual charges", "/b", "2026-11-27", "v1"
+    )
+    both_hit = ChunkHit(
+        3, "public-c", None, "Fees and costs", "annual fees and charges", "/c", "2026-11-27", "v1"
+    )
+    ranked = rank_candidates(
+        [lexical_hit, both_hit],
+        [replace(semantic_hit, semantic_score=0.8), both_hit],
+        "fees costs",
+    )
+    assert ranked[0].chunk_id == 3
+    assert ranked[0].lexical_rank == 2
+    assert ranked[0].semantic_rank == 2
+    assert [hit.chunk_id for hit in rank_candidates([], [semantic_hit, lexical_hit], "none")] == [
+        2,
+        1,
+    ]

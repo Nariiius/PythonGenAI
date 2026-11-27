@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from datetime import date
+from math import sqrt
 
+from ..domain.clock import utc_now_iso
 from ..domain.types import Citation
+from ..infra.embeddings import unpack_vector
 
 
 @dataclass(frozen=True)
@@ -84,3 +88,98 @@ def lexical_candidates(conn, query: str, *, owner_user_id: str, now_iso: str, li
         (_fts_query(query), owner_user_id, now_iso, max(1, min(limit, 50))),
     ).fetchall()
     return [_hit(row, lexical_rank=index) for index, row in enumerate(rows, start=1)]
+
+
+def semantic_candidates(
+    conn,
+    embedding: Sequence[float],
+    *,
+    owner_user_id: str,
+    now_iso: str,
+    embedding_version: str,
+    dimension: int,
+    limit: int = 12,
+) -> list[ChunkHit]:
+    query_norm = sqrt(sum(float(value) ** 2 for value in embedding))
+    if dimension < 1 or len(embedding) != dimension or not query_norm:
+        return []
+    rows = conn.execute(
+        f"""SELECT c.chunk_id,c.source_id,c.document_id,c.title,c.body,c.vector,
+                   c.embedding_version,COALESCE(ps.url,'/documents/' || d.document_id) AS url,
+                   COALESCE(ps.checked_date,substr(d.created_at,1,10)) AS checked_date
+            FROM chunks c {_source_joins()}
+            WHERE {_access_filter()} AND c.embedding_version=? LIMIT 10000""",
+        (owner_user_id, now_iso, embedding_version),
+    ).fetchall()
+    scored = []
+    for row in rows:
+        try:
+            vector = unpack_vector(row["vector"], dimension=dimension)
+        except ValueError:
+            continue
+        vector_norm = sqrt(sum(value * value for value in vector))
+        if not vector_norm:
+            continue
+        score = sum(float(left) * right for left, right in zip(embedding, vector, strict=True))
+        score /= query_norm * vector_norm
+        if score >= 0.35:
+            scored.append((score, row["chunk_id"], _hit(row)))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [replace(hit, semantic_score=score) for score, _chunk_id, hit in scored[: max(1, min(limit, 50))]]
+
+
+def rank_candidates(
+    lexical: Sequence[ChunkHit], semantic: Sequence[ChunkHit], query: str
+) -> list[ChunkHit]:
+    terms = set(_query_terms(query))
+    lexical_rank = {hit.chunk_id: index for index, hit in enumerate(lexical, start=1)}
+    semantic_rank = {hit.chunk_id: index for index, hit in enumerate(semantic, start=1)}
+    candidates = {hit.chunk_id: hit for hit in (*lexical, *semantic)}
+    ranked = []
+    for chunk_id, hit in candidates.items():
+        title_terms = set(_query_terms(hit.title))
+        body_terms = set(_query_terms(hit.body))
+        title_overlap = len(terms & title_terms) / len(terms) if terms else 0.0
+        body_overlap = len(terms & body_terms) / len(terms) if terms else 0.0
+        lexical_position = lexical_rank.get(chunk_id)
+        semantic_position = semantic_rank.get(chunk_id)
+        fused = (
+            (1 / (10 + lexical_position) if lexical_position else 0.0)
+            + (1 / (10 + semantic_position) if semantic_position else 0.0)
+            + 0.05 * title_overlap
+            + 0.05 * body_overlap
+        )
+        ranked.append(
+            replace(
+                hit,
+                lexical_rank=lexical_position,
+                semantic_rank=semantic_position,
+                fused_score=fused,
+            )
+        )
+    ranked.sort(key=lambda hit: (-hit.fused_score, hit.chunk_id))
+    return ranked
+
+
+def retrieve(services, caller, query: str, *, limit: int = 3) -> list[ChunkHit]:
+    vectors = services.embedder.encode([query])
+    if not vectors:
+        return []
+    conn = services.connect()
+    try:
+        now_iso = utc_now_iso(services.clock.now())
+        lexical = lexical_candidates(
+            conn, query, owner_user_id=caller.user_id, now_iso=now_iso, limit=12
+        )
+        semantic = semantic_candidates(
+            conn,
+            vectors[0],
+            owner_user_id=caller.user_id,
+            now_iso=now_iso,
+            embedding_version=services.embedder.version,
+            dimension=services.embedder.dimension,
+            limit=12,
+        )
+    finally:
+        conn.close()
+    return rank_candidates(lexical, semantic, query)[: max(1, min(limit, 10))]
