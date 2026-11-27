@@ -25,7 +25,7 @@ class PurchaseConfirmRequest(StrictModel):
 
 class SipPreviewRequest(StrictModel):
     total_inr: str = Field(min_length=1, max_length=24)
-    frequency: Frequency
+    frequency: Frequency = Field(strict=False)
     start_date: date | None = None
     anchor_day: int | None = Field(default=None, ge=1, le=31)
 
