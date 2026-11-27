@@ -269,6 +269,7 @@ class Turn:
     quote: MoneyBreakdown | None = None
     price: PriceSnapshot | None = None
     reason_code: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 class DomainError(Exception):
