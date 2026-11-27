@@ -24,6 +24,7 @@ from ..domain.sips import store_sip_proposal
 from ..domain.types import Caller, DomainError, DraftTurn, Intent, SipRequest, Turn
 from ..infra.budgets import take_budget
 from ..infra.db import read_tx, write_tx
+from ..infra.history import LIVE_TURN_DOCUMENTS
 from ..services import AppServices
 from .context import (
     next_choice,
@@ -285,8 +286,16 @@ def _chat_replay(conn, intent: ReplayIntent, now: datetime) -> StoredResponse | 
     if (
         replay
         and not conn.execute(
-            "SELECT 1 FROM conversations WHERE conversation_id=? AND owner_user_id=? AND expires_at>?",
-            (replay.payload["conversation_id"], intent.owner_user_id, utc_now_iso(now)),
+            f"""SELECT 1 FROM conversations c JOIN turns t USING (conversation_id)
+            WHERE c.conversation_id=? AND c.owner_user_id=? AND c.expires_at>?
+              AND t.turn_id=? AND t.owner_user_id=c.owner_user_id AND {LIVE_TURN_DOCUMENTS}""",
+            (
+                replay.payload["conversation_id"],
+                intent.owner_user_id,
+                utc_now_iso(now),
+                replay.payload["turn_id"],
+                utc_now_iso(now),
+            ),
         ).fetchone()
     ):
         raise DomainError("replay_erased", "The original chat has expired.", status=410)

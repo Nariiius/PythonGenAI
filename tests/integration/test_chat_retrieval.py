@@ -115,3 +115,73 @@ def test_general_gold_chat_cites_only_approved_public_sources(client, buyer_a, s
     assert all(item["source_id"] != document_id for item in result["citations"])
     assert all(private_note not in item["excerpt"] for item in result["citations"])
     assert private_note not in str(generator.calls)
+
+
+def test_inflight_document_reply_cannot_outlive_document_deletion(client, buyer_a, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from app.agent import service
+
+    original = service._answer_document_query
+    retrieved = Event()
+    continue_chat = Event()
+
+    def delayed(*args, **kwargs):
+        answer, document_ids = original(*args, **kwargs)
+        assert document_ids
+        retrieved.set()
+        assert continue_chat.wait(timeout=5)
+        return answer, document_ids
+
+    monkeypatch.setattr(service, "_answer_document_query", delayed)
+    created = client.post(
+        "/documents",
+        headers=buyer_a,
+        json={"title": "Fixture", "text": "Crimson lighthouse", "synthetic": True},
+    ).json()
+    with ThreadPoolExecutor() as executor:
+        result = executor.submit(
+            client.post,
+            "/chat",
+            headers=buyer_a,
+            json={"message": "What do my documents say about crimson lighthouse?"},
+        )
+        try:
+            assert retrieved.wait(timeout=5)
+            assert (
+                client.delete(f"/documents/{created['document_id']}", headers=buyer_a).status_code
+                == 200
+            )
+        finally:
+            continue_chat.set()
+        assert result.result(timeout=5).status_code == 410
+    exported = client.get("/privacy/export", headers=buyer_a).json()
+    assert all(not conversation["turns"] for conversation in exported["conversations"])
+
+
+def test_expired_document_excerpts_are_hidden_before_sweep(client, buyer_a, services):
+    from datetime import UTC, datetime
+
+    from app.domain.clock import FixedClock
+
+    services.clock = FixedClock(datetime(2027, 2, 1, tzinfo=UTC))
+    services.settings.retention_days = 1
+    services.settings.conversation_ttl_hours = 72
+    created = client.post(
+        "/documents",
+        headers=buyer_a,
+        json={"title": "Fixture", "text": "Crimson lighthouse", "synthetic": True},
+    )
+    assert created.status_code == 201
+    headers = {**buyer_a, "Idempotency-Key": "private-doc-expiry"}
+    body = {"message": "What do my documents say about crimson lighthouse?"}
+    first = client.post("/chat", headers=headers, json=body).json()
+    assert "Crimson lighthouse" in first["reply"]
+    services.clock.advance(days=1)
+    assert client.post("/chat", headers=headers, json=body).status_code == 410
+    conversation = first["conversation_id"]
+    history = client.get(f"/conversations/{conversation}/turns", headers=buyer_a).json()
+    assert history["items"] == []
+    history = client.get("/privacy/export", headers=buyer_a).json()
+    assert history["conversations"][0]["turns"] == []

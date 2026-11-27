@@ -12,6 +12,13 @@ from ..domain.idempotency import ReplayIntent, apply_replay, find_replay, save_r
 from ..domain.types import Caller, DomainError
 from .db import write_tx
 
+# The outer query aliases its turn as t and supplies the current UTC timestamp.
+LIVE_TURN_DOCUMENTS = """NOT EXISTS (
+    SELECT 1 FROM turn_documents td JOIN documents d USING (document_id)
+    WHERE td.turn_id=t.turn_id
+      AND (d.owner_user_id<>t.owner_user_id OR d.status<>'active' OR d.expires_at<=?)
+)"""
+
 
 def create_conversation(
     services, caller: Caller, intent: ReplayIntent, *, request_id: str
@@ -97,10 +104,10 @@ def list_turns(services, caller: Caller, conversation_id: str, *, limit: int, of
         if conversation is None:
             raise DomainError("not_found", "Conversation not found.", status=404)
         rows = conn.execute(
-            """SELECT turn_id,conversation_id,message_safe,created_at,response_json
-               FROM turns WHERE conversation_id=? AND owner_user_id=?
-               ORDER BY created_at,turn_id LIMIT ? OFFSET ?""",
-            (conversation_id, caller.user_id, limit + 1, offset),
+            f"""SELECT t.turn_id,t.conversation_id,t.message_safe,t.created_at,t.response_json
+                FROM turns t WHERE t.conversation_id=? AND t.owner_user_id=? AND {LIVE_TURN_DOCUMENTS}
+                ORDER BY t.created_at,t.turn_id LIMIT ? OFFSET ?""",
+            (conversation_id, caller.user_id, now, limit + 1, offset),
         ).fetchall()
     finally:
         conn.close()
@@ -177,11 +184,12 @@ def export_history(services, caller: Caller) -> dict:
             (caller.user_id, now),
         ).fetchall()
         turns = conn.execute(
-            """SELECT t.turn_id,t.conversation_id,t.message_safe,t.created_at,t.response_json
-               FROM turns t JOIN conversations c USING(conversation_id)
-               WHERE t.owner_user_id=? AND c.owner_user_id=? AND c.expires_at>?
-               ORDER BY t.created_at,t.turn_id LIMIT 10001""",
-            (caller.user_id, caller.user_id, now),
+            f"""SELECT t.turn_id,t.conversation_id,t.message_safe,t.created_at,t.response_json
+                FROM turns t JOIN conversations c USING(conversation_id)
+                WHERE t.owner_user_id=? AND c.owner_user_id=? AND c.expires_at>?
+                  AND {LIVE_TURN_DOCUMENTS}
+                ORDER BY t.created_at,t.turn_id LIMIT 10001""",
+            (caller.user_id, caller.user_id, now, now),
         ).fetchall()
         preferences = conn.execute(
             """SELECT key,value,updated_at,expires_at FROM preferences
