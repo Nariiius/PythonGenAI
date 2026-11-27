@@ -50,6 +50,11 @@ class GeminiFlashTextGenerator:
             )
         self.client = client
 
+    def close(self) -> None:
+        close = getattr(self.client, "close", None)
+        if close is not None:
+            close()
+
     def generate(
         self, *, message: str, approved_reply: str, intent: str, language: str
     ) -> GeneratedText:

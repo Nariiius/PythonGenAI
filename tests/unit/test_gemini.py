@@ -6,6 +6,7 @@ from pydantic import SecretStr
 
 from app.agent.gemini import GeminiFlashTextGenerator, GeminiGenerationError
 from app.config import Settings
+from app.services import build_services
 
 
 class FakeModels:
@@ -72,3 +73,46 @@ def test_gemini_api_key_is_secret_and_model_is_configurable():
     assert isinstance(settings.gemini_api_key, SecretStr)
     assert "never-print-this" not in repr(settings)
     assert settings.gemini_model == "gemini-test"
+
+
+def test_service_factory_builds_generator_only_when_key_is_configured(settings, monkeypatch):
+    from app.agent import gemini
+
+    constructed = {}
+
+    class FakeGenerator:
+        def __init__(self, **kwargs):
+            constructed.update(kwargs)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(gemini, "GeminiFlashTextGenerator", FakeGenerator)
+    settings.gemini_api_key = SecretStr("api-secret")
+    services = build_services(settings)
+    try:
+        assert isinstance(services.text_generator, FakeGenerator)
+        assert constructed["api_key"] == "api-secret"
+        assert constructed["model"] == settings.gemini_model
+    finally:
+        services.logger.close()
+
+
+def test_generator_close_releases_client():
+    class Client:
+        models = FakeModels(None)
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    client = Client()
+    generator = GeminiFlashTextGenerator(
+        api_key="secret",
+        model="gemini-test",
+        timeout_seconds=2,
+        max_output_tokens=64,
+        client=client,
+    )
+    generator.close()
+    assert client.closed is True
