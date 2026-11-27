@@ -48,7 +48,10 @@ FACTS: tuple[tuple[str, str], ...] = (
     (
         "sip",
         "A gold SIP buys a fixed rupee amount daily, weekly or monthly at the price on each due "
-        "date. It can be paused or cancelled. A monthly SIP anchored to the 31st runs on the "
+        "date. Pausing stops future instalments. Resuming a paused plan schedules the next future "
+        "instalment without catching up missed dates. Cancelling ends that plan permanently. "
+        "To save again after cancellation, create a new plan. These are demo scheduling rules. "
+        "A monthly SIP anchored to the 31st runs on the "
         "last day of shorter months.",
     ),
     (

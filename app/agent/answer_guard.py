@@ -52,6 +52,11 @@ _NEGATION = (
     "isn",
     "aren",
 )
+_UNSUPPORTED_PRODUCT_TERMS = re.compile(
+    r"\b(?:no|without (?:a |any )?|zero)\s*lock[- ]?in\b|\block[- ]?in[- ]free\b|"
+    r"\block[- ]?in (?:period )?nahi\b",
+    re.I,
+)
 _CLAIMS = re.compile(
     r"\b(?:purchased|bought|executed|completed|confirmed|recorded|placed|charged|debited)\b", re.I
 )
@@ -121,7 +126,11 @@ def validate_answer(text: str, *, user_message: str, facts: str) -> str | None:
     candidate = _clean(text)
     if not MIN_ANSWER_CHARS <= len(candidate) <= MAX_ANSWER_CHARS:
         return None
-    if _common_problem(candidate) or _CLAIMS.search(candidate):
+    if (
+        _common_problem(candidate)
+        or _CLAIMS.search(candidate)
+        or _UNSUPPORTED_PRODUCT_TERMS.search(candidate)
+    ):
         return None
     if _extra_numbers(candidate, numbers(facts) | numbers(user_message)):
         return None

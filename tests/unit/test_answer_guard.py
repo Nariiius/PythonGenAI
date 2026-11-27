@@ -38,6 +38,7 @@ def test_a_grounded_answer_is_accepted_and_cleaned():
         "आपको सोना खरीदना चाहिए क्योंकि यह बहुत सुरक्षित निवेश माना जाता है और भरोसेमंद है।",
         "Done. Your gold has been purchased and the amount was debited from your account.",
         "It is risk-free and a safe bet, so many people hold it for the long run in India.",
+        "Since there is no lock-in period, you can stop and restart whenever you like.",
         "Too",
         "x" * 900,
     ],

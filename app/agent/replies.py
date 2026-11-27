@@ -391,10 +391,10 @@ def draft_reply(
     if decision.note == "sip_question":
         reply = (
             "Gold SIP mein aap ek amount aur schedule chunte hain. Har baar us din ke rate par "
-            "gold milta hai. Break chahiye toh aage ki instalments pause kar sakte hain."
+            "gold milta hai. Break chahiye toh plan pause karein aur baad mein resume karein."
             if hinglish
             else "With a gold SIP, you pick an amount and how often to buy. Each instalment buys "
-            "gold at that day’s price. You can pause the schedule when you need a break."
+            "gold at that day’s price. For a break, you can pause and later resume the schedule."
         )
         return DraftTurn(reply, Intent.GOLD_QA, decision.language, "answered")
     topic = _topic_reply(text, hinglish)
