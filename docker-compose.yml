@@ -1,0 +1,54 @@
+services:
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.55
+    command: >-
+      server -s3 -filer -volume.max=0 -master.volumeSizeLimitMB=100
+      -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -ip.bind=0.0.0.0
+    volumes:
+      - seaweed-data:/data
+      - ./ops/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9333/cluster/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  app:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_PROFILE: demo
+      DATA_DIR: /app/data
+      LOG_PATH: /app/logs/app.jsonl
+      OBJECT_STORE: s3
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_BUCKET: simplify-documents
+      S3_ACCESS_KEY: simplify-local
+      S3_SECRET_KEY: local-only-not-for-production
+    command: ["sh", "-c", "python -m scripts.init_bucket && exec uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - app-data:/app/data
+      - app-logs:/app/logs
+      - app-backups:/app/backups
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  app-data:
+  app-logs:
+  app-backups:
+  seaweed-data:

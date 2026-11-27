@@ -12,7 +12,6 @@ dependencies = [
   "boto3==1.35.90",
   "structlog==24.4.0",
   "google-genai==1.75.0",
-  "sentence-transformers==6.3.0",
 ]
 
 [project.optional-dependencies]
@@ -21,6 +20,7 @@ dev = [
   "pytest==8.3.4",
   "ruff==0.8.6",
 ]
+embeddings = ["sentence-transformers==6.3.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

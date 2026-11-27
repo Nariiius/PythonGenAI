@@ -1,0 +1,32 @@
+.PHONY: up down reset-demo verify test lint trace run-due gc backup
+
+up:
+	docker compose up -d --build
+
+down:
+	docker compose down
+
+reset-demo:
+	docker compose down --volumes --remove-orphans
+
+verify:
+	./scripts/verify.sh
+
+test:
+	docker compose run --build --rm --no-deps -e OBJECT_STORE=local app python -m pytest -q
+
+lint:
+	docker compose run --rm --no-deps app python -m ruff check .
+
+trace:
+	@test -n "$(USER)" || (echo "usage: make trace USER=<user-id>" >&2; exit 2)
+	docker compose exec -T app python -m scripts.trace_user "$(USER)" --log-file /app/logs/app.jsonl
+
+run-due:
+	docker compose exec -T app python -m scripts.demo run-due $(ARGS)
+
+gc:
+	docker compose exec -T app python -m scripts.demo gc $(ARGS)
+
+backup:
+	docker compose exec -T app python -m scripts.demo backup --output /app/backups/demo-backup.zip
