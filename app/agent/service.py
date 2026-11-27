@@ -22,7 +22,16 @@ from ..domain.idempotency import (
 from ..domain.purchases import prepare_purchase, store_purchase_proposal
 from ..domain.serializers import turn_dict
 from ..domain.sips import store_sip_proposal
-from ..domain.types import Caller, DomainError, DraftTurn, Intent, Language, SipRequest, Turn
+from ..domain.types import (
+    Caller,
+    DomainError,
+    DraftTurn,
+    Frequency,
+    Intent,
+    Language,
+    SipRequest,
+    Turn,
+)
 from ..infra.budgets import take_budget
 from ..infra.db import read_tx, write_tx
 from ..infra.history import LIVE_TURN_DOCUMENTS
@@ -66,6 +75,8 @@ _CASUAL_ASSENT = frozenset(
         "ok",
         "okay",
         "sure",
+        "proceed",
+        "do it",
         "go ahead",
         "haan",
         "han",
@@ -568,9 +579,11 @@ def chat_turn(
         if draft.intent == Intent.BUY_INTENT and raw_amount is not None:
             purchase_terms = prepare_purchase(services, Decimal(raw_amount), request_id=request_id)
         elif draft.intent == Intent.SIP_INTENT:
-            if decision.note == "revised_amount":
+            if decision.note in {"revised_amount", "revised_sip"}:
                 requested = date.fromisoformat(last_proposal["start_date"])
-                anchor = last_proposal["anchor_day"]
+                anchor = (
+                    last_proposal["anchor_day"] if decision.frequency == Frequency.MONTHLY else None
+                )
             elif continued and previous.get("schedule"):
                 saved = previous["schedule"]
                 requested = date.fromisoformat(saved["start"]) if saved["start"] else None

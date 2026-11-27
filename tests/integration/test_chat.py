@@ -574,3 +574,49 @@ def test_resume_my_sip_offers_resume_action_for_paused_plan(client, buyer_a):
     assert resumed["intent"] == "sip_resume"
     assert [a["kind"] for a in resumed["actions"]] == ["resume_sip"]
     assert resumed["actions"][0]["sip_id"] == plan["sip_id"]
+
+
+def test_pending_sip_supports_frequency_and_start_schedule_amendments(client, buyer_a):
+    first = client.post(
+        "/chat",
+        headers={**buyer_a, "Idempotency-Key": "sip-amend-1"},
+        json={"message": "Start a monthly SIP of 500"},
+    ).json()
+    cid = first["conversation_id"]
+    weekly = client.post(
+        "/chat",
+        headers={**buyer_a, "Idempotency-Key": "sip-amend-2"},
+        json={"message": "make it weekly", "conversation_id": cid},
+    ).json()
+    assert weekly["intent"] == "sip_intent"
+    assert (weekly["proposal"]["total_inr"], weekly["proposal"]["frequency"]) == ("500.00", "weekly")
+    assert [a["kind"] for a in weekly["actions"]] == ["confirm_sip"]
+
+    daily = client.post(
+        "/chat",
+        headers={**buyer_a, "Idempotency-Key": "sip-amend-3"},
+        json={"message": "change frequency to daily", "conversation_id": cid},
+    ).json()
+    assert (daily["proposal"]["total_inr"], daily["proposal"]["frequency"]) == ("500.00", "daily")
+
+    monthly_31 = client.post(
+        "/chat",
+        headers={**buyer_a, "Idempotency-Key": "sip-amend-4"},
+        json={"message": "monthly instead", "conversation_id": cid},
+    ).json()
+    assert monthly_31["proposal"]["frequency"] == "monthly"
+
+    anchored = client.post(
+        "/chat",
+        headers={**buyer_a, "Idempotency-Key": "sip-amend-5"},
+        json={"message": "from 31st", "conversation_id": cid},
+    ).json()
+    assert (anchored["proposal"]["total_inr"], anchored["proposal"]["anchor_day"]) == ("500.00", 31)
+
+    tomorrow = client.post(
+        "/chat",
+        headers={**buyer_a, "Idempotency-Key": "sip-amend-6"},
+        json={"message": "start from tomorrow", "conversation_id": cid},
+    ).json()
+    assert tomorrow["proposal"]["total_inr"] == "500.00"
+    assert tomorrow["proposal"]["start_date"] != first["proposal"]["start_date"] or tomorrow["proposal"]["anchor_day"] is None
