@@ -52,3 +52,15 @@ def test_sip_slots_survive_three_turns_and_keyless_replays(client, buyer_a, db):
     assert final["proposal"]["total_inr"] == "750.00"
     assert say("monthly") == {**final, "idempotent_replay": True}
     assert db.execute("SELECT COUNT(*) FROM sips").fetchone()[0] == 0
+
+
+def test_tax_followups_use_the_current_quote_even_without_keys(client, buyer_a):
+    def say(message):
+        return client.post("/chat", headers=buyer_a, json={"message": message}).json()
+
+    for amount, tax in [("500", "14.56"), ("700", "20.39")]:
+        say(f"How much gold for {amount} rupees?")
+        answer = say("And how much is the tax on that?")
+        assert f"₹{tax} GST" in answer["reply"]
+        assert answer["actions"] == [] and answer["model_mode"] == "offline"
+        assert say("And how much is the tax on that?")["idempotent_replay"]

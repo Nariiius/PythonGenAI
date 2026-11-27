@@ -77,7 +77,7 @@ def read_last_proposal(conn, user_id: str, conversation_id: str, now: datetime) 
     for row in rows:
         turn = json.loads(row["response_json"])
         if turn.get("quote"):
-            return {"kind": "quote"}
+            return {"kind": "quote", "breakdown": turn["quote"]}
         proposal = turn.get("proposal")
         if isinstance(proposal, dict) and proposal.get("status") == "pending":
             if (
@@ -90,6 +90,13 @@ def read_last_proposal(conn, user_id: str, conversation_id: str, now: datetime) 
     return None
 
 
+_QUOTE_TAX = re.compile(
+    r"(?:(?:and |so )?(?:how much (?:is |was |of (?:that|it) is )?|what about |what(?: is|'s) |"
+    r"is |does (?:that|it) include )?(?:the )?(?:3\s*% )?(?:gst|tax))"
+    r"(?: (?:on (?:that|it|this)|in (?:that|this)|included|extra))?[?.!]*"
+)
+
+
 def amend_decision(decision: RouteDecision, text: str, proposal: dict | None) -> RouteDecision:
     """Turn "make it 2500" after a quote or SIP proposal into a fresh proposal request."""
     if (
@@ -100,7 +107,10 @@ def amend_decision(decision: RouteDecision, text: str, proposal: dict | None) ->
         or decision.document_query
     ):
         return decision
-    match = _AMEND.match(normalize_text(text))
+    normalized = normalize_text(text)
+    if proposal.get("breakdown") and _QUOTE_TAX.fullmatch(normalized):
+        return replace(decision, intent=Intent.GOLD_QA, note="quote_tax")
+    match = _AMEND.match(normalized)
     if not match:
         return decision
     amount = standalone_rupees(match.string[match.end() :])
@@ -238,21 +248,25 @@ def latest_offer_id(
     conn, user_id: str, conversation_id: str | None, now: datetime, text: str
 ) -> str:
     selected = _selection(text)
-    if selected is None:
+    tax = bool(_QUOTE_TAX.fullmatch(normalize_text(text)))
+    if selected is None and not tax:
         return ""
     row = conn.execute(
         """SELECT t.turn_id FROM turns t JOIN conversations c USING (conversation_id)
            WHERE t.owner_user_id=? AND c.owner_user_id=t.owner_user_id AND c.expires_at>?
              AND ((? IS NULL AND c.is_default=1) OR c.conversation_id=?)
-             AND t.created_at>=? AND json_extract(t.response_json,'$.follow_up.kind')=?
+             AND t.created_at>=? AND (json_extract(t.response_json,'$.follow_up.kind')=?
+                 OR (? AND (json_type(t.response_json,'$.quote')='object'
+                            OR json_type(t.response_json,'$.proposal')='object')))
            ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1""",
         (
             user_id,
             utc_now_iso(now),
             conversation_id,
             conversation_id,
-            utc_now_iso(now - timedelta(minutes=6)),
-            selected[0],
+            utc_now_iso(now - timedelta(minutes=10 if tax else 6)),
+            selected[0] if selected else None,
+            tax,
         ),
     ).fetchone()
     return row["turn_id"] if row else ""

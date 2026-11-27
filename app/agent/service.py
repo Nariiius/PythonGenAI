@@ -58,7 +58,12 @@ _KEEP_VERBATIM = {"confirmation_requires_button", "multiple_requests"}
 
 def _model_task(decision, draft: DraftTurn) -> str | None:
     """Which model job, if any, may word this reply. Actions and private data never qualify."""
-    if decision.document_query or draft.actions or draft.reason_code in _KEEP_VERBATIM:
+    if (
+        decision.note == "quote_tax"
+        or decision.document_query
+        or draft.actions
+        or draft.reason_code in _KEEP_VERBATIM
+    ):
         return None
     if draft.intent == Intent.GOLD_QA and draft.outcome == "answered":
         return "answer"
@@ -463,6 +468,15 @@ def chat_turn(
         request_id=request_id,
         brief=preferences.get("detail_level") == "brief",
     )
+    if decision.note == "quote_tax":
+        terms = last_proposal["breakdown"]
+        total, gold, gst = (terms[key] for key in ("total_inr", "gold_value_inr", "gst_inr"))
+        reply = (
+            f"₹{total} ke quote mein ₹{gst} GST included hai. Gold ki value ₹{gold} hai."
+            if decision.language == Language.HINGLISH
+            else f"The ₹{total} quote already includes ₹{gst} GST. That leaves ₹{gold} in gold."
+        )
+        draft = replace(draft, reply=reply)
     follow_up = next_choice(services.settings, decision)
     private_document_ids: tuple[str, ...] = ()
     if decision.document_query:
