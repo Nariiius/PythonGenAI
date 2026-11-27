@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from ..agent.guardrails import normalize_text
 from ..agent.service import chat_turn
 from ..domain.idempotency import build_intent
-from ..domain.types import Caller
+from ..domain.types import Caller, DomainError
 from ..infra.history import (
     create_conversation,
     delete_conversation,
@@ -95,6 +95,14 @@ def chat(
     idempotency_key: str | None = Depends(get_idempotency_key),
     request_id: str = Depends(get_request_id),
 ) -> JSONResponse:
+    limit = services.settings.chat_message_limit
+    if len(body.message) > limit:
+        raise DomainError(
+            "chat_message_too_long",
+            "The message exceeds the chat length limit.",
+            status=422,
+            details={"limit": limit},
+        )
     normalized = normalize_text(body.message)
     request_payload = {
         "message": normalized,

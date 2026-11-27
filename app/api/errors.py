@@ -35,6 +35,9 @@ async def domain_error_handler(request: Request, exc: DomainError) -> JSONRespon
     headers = {}
     if exc.status == 401:
         headers["WWW-Authenticate"] = "Bearer"
+    delay = exc.details.get("retry_after_seconds")
+    if exc.status == 429 and type(delay) is int and delay >= 0:
+        headers["Retry-After"] = str(delay)
     return JSONResponse(
         status_code=exc.status,
         content=envelope(exc.code, exc.message, _request_id(request), exc.details),

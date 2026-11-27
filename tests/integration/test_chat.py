@@ -250,3 +250,18 @@ def test_chat_can_retry_a_price_outage_with_same_key(client, buyer_a, services, 
     assert replay == {**recovered, "idempotent_replay": True}
     assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 1
     assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
+
+
+def test_chat_enforces_configured_length_and_retry_after(client, buyer_a, services, db):
+    services.settings.chat_message_limit = 10
+    services.settings.chat_rate_per_minute = 1
+    rejected = client.post("/chat", headers=buyer_a, json={"message": "a" * 11})
+    assert rejected.status_code == 422
+    assert rejected.json()["error"]["details"]["limit"] == 10
+    accepted = client.post("/chat", headers=buyer_a, json={"message": "a" * 10})
+    assert accepted.status_code == 200
+    limited = client.post("/chat", headers=buyer_a, json={"message": "b"})
+    assert limited.status_code == 429
+    delay = limited.json()["error"]["details"]["retry_after_seconds"]
+    assert int(limited.headers["Retry-After"]) == delay > 0
+    assert db.execute("SELECT COUNT(*) FROM turns").fetchone()[0] == 1

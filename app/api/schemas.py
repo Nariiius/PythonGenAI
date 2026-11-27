@@ -48,7 +48,7 @@ class SipTransitionRequest(StrictModel):
 
 
 class ChatRequest(StrictModel):
-    message: str = Field(min_length=1, max_length=1000)
+    message: str = Field(min_length=1)
     conversation_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
