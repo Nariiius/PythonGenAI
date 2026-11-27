@@ -11,7 +11,7 @@ import re
 from decimal import Decimal, InvalidOperation
 
 MAX_ANSWER_CHARS = 800
-MIN_ANSWER_CHARS = 20
+MIN_ANSWER_CHARS = 8
 
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _BARE_OK = {"1", "2", "3"}
