@@ -256,10 +256,15 @@ def test_the_total_budget_caps_a_call_when_every_model_hangs():
 
 def test_interpret_asks_for_json_labels_only_and_sends_just_the_message():
     models = SequencedModels({"primary": reply('{"intent": "buy", "frequency": null}')})
-    result = make_generator(models).interpret(message="1500 ka gold chahiye")
+    result = make_generator(models).interpret(
+        message="1500 ka gold chahiye", previous_reply="Gold moves both ways."
+    )
     call = models.calls[0]
     assert json.loads(result.text)["intent"] == "buy"
-    assert json.loads(call["contents"]) == {"user_message": "1500 ka gold chahiye"}
+    assert json.loads(call["contents"]) == {
+        "PREVIOUS_ASSISTANT_REPLY": "Gold moves both ways.",
+        "user_message": "1500 ka gold chahiye",
+    }
     assert call["config"]["response_mime_type"] == "application/json"
     assert call["config"]["temperature"] == 0.0
     assert "Do not extract amounts" in call["config"]["system_instruction"]
