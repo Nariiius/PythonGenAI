@@ -356,3 +356,19 @@ def test_hinglish_amount_in_words_creates_one_confirmable_quote(client, buyer_a,
     assert turn["proposal"]["breakdown"]["total_inr"] == "1000.00"
     assert [action["kind"] for action in turn["actions"]] == ["confirm_purchase"]
     assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("message", "code"),
+    [
+        ("yes", "confirmation_requires_button"),
+        ("haan kar do", "confirmation_requires_button"),
+    ],
+)
+def test_chat_text_cannot_confirm_and_creates_nothing(client, buyer_a, db, message, code):
+    client.post("/chat", headers=buyer_a, json={"message": "Buy gold worth 500 rupees"})
+    turn = client.post("/chat", headers=buyer_a, json={"message": message}).json()
+    assert (turn["outcome"], turn["reason_code"], turn["actions"]) == ("clarification", code, [])
+    assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM sips").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 1

@@ -282,6 +282,17 @@ def draft_reply(
             ),
         )
 
+    if decision.intent == Intent.CLARIFY and decision.note == "confirm_in_chat":
+        return DraftTurn(
+            "Chat text can’t confirm anything. Use the “Review and confirm” button on a quote or SIP schedule to approve it."
+            if not hinglish
+            else "Chat text se kuch confirm nahi hota. Quote ya SIP schedule par “Review and confirm” button se approve karein.",
+            decision.intent,
+            decision.language,
+            "clarification",
+            reason_code="confirmation_requires_button",
+        )
+
     if decision.intent == Intent.CLARIFY:
         return DraftTurn(
             "Would you like a gold overview, a one-time purchase quote, or a SIP plan?"

@@ -129,3 +129,18 @@ def test_hinglish_wants_with_an_amount_are_purchase_requests(message, amount):
 )
 def test_hinglish_questions_negations_and_amountless_wants_do_not_buy(message):
     assert route_message(message).intent == Intent.GOLD_QA
+
+
+@pytest.mark.parametrize("message", ["yes", "Confirm.", "ok", "go ahead", "haan kar do"])
+def test_bare_confirmations_are_never_actions(message):
+    decision = route_message(message)
+    assert decision.intent == Intent.CLARIFY
+    assert decision.note == "confirm_in_chat"
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["SIP of 500 monthly", "yes I want gold"],
+)
+def test_single_requests_are_not_mistaken_for_confirmations(message):
+    assert route_message(message).note is None

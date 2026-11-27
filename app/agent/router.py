@@ -20,6 +20,7 @@ class RouteDecision:
     security_event: str | None = None
     comparison: bool = False
     document_query: bool = False
+    note: str | None = None
 
 
 _PURCHASE_VERB = re.compile(r"\b(?:buy|purchase|le lo|lelo|kharid\w*|khareed\w*)\b|खरीद")
@@ -32,6 +33,14 @@ _HINGLISH_WORD = re.compile(
     r"\b(?:bhai|sona|chahiye|chahie|lelo|le lo|rupay|rupaye|rupaiye|mere|meri|mujhe|mein|"
     r"kharid\w*|khareed\w*|lena|lene|karo|karna|kya|nahi|nahin|hai|abhi|kitna|ka|ki|aur)\b"
 )
+_BARE_CONFIRMATION = {
+    "yes": False, "yeah": False, "yep": False, "yes please": False, "yes confirm": False,
+    "confirm": False, "confirmed": False, "confirm it": False, "ok": False, "okay": False,
+    "sure": False, "do it": False, "proceed": False, "go ahead": False,
+    "haan": True, "han": True, "ha": True, "theek hai": True, "kar do": True,
+    "haan kar do": True, "confirm kar do": True,
+}  # fmt: skip
+_CLAUSE_SPLIT = re.compile(r"[,;](?![0-9])|[!?]|\b(?:and|but|aur)\b")
 _NEGATED = re.compile(r"\b(?:no|not|never|don['’]t|mat|nahi|nahin)\b|नहीं|मत")
 
 
@@ -45,6 +54,14 @@ def route_message(text: str) -> RouteDecision:
     guard = check_prompt(text)
     if guard.blocked:
         return RouteDecision(Intent.ABUSE, language, security_event=guard.reason)
+    bare = normalized.strip(" .!")
+    if bare in _BARE_CONFIRMATION:
+        hinglish = language == Language.HINGLISH or _BARE_CONFIRMATION[bare]
+        return RouteDecision(
+            Intent.CLARIFY,
+            Language.HINGLISH if hinglish else language,
+            note="confirm_in_chat",
+        )
     if any(word in normalized for word in ("cab", "taxi", "airport")):
         return RouteDecision(Intent.OFF_TOPIC, language)
     document_cues = (
@@ -120,7 +137,7 @@ def route_message(text: str) -> RouteDecision:
         )
     ):
         return RouteDecision(Intent.PRICE_QUOTE, language)
-    clauses = re.split(r"[,;](?![0-9])|[!?]|\b(?:and|but|aur)\b", normalized)
+    clauses = _CLAUSE_SPLIT.split(normalized)
     if (
         not _NEGATED.search(normalized)
         and not normalized.startswith(("should ", "can ", "would ", "could ", "if "))
