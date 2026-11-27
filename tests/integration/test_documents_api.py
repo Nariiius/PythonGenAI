@@ -25,3 +25,24 @@ def test_upload_endpoint_rejects_missing_auth_and_non_synthetic(client, buyer_a)
     rejected = client.post("/documents", headers=buyer_a, json={**body, "synthetic": False})
     assert rejected.status_code == 422
     assert rejected.json()["error"]["code"] == "synthetic_document_required"
+
+
+def test_document_list_and_download_are_owner_scoped(client, buyer_a, buyer_b):
+    created = client.post(
+        "/documents",
+        headers=buyer_a,
+        json={"title": "Private", "text": "Only buyer A may read this.", "synthetic": True},
+    )
+    document_id = created.json()["document_id"]
+
+    listing = client.get("/documents", headers=buyer_a)
+    assert [item["document_id"] for item in listing.json()["items"]] == [document_id]
+    assert client.get("/documents", headers=buyer_b).json()["items"] == []
+
+    downloaded = client.get(f"/documents/{document_id}", headers=buyer_a)
+    assert downloaded.status_code == 200
+    assert downloaded.headers["content-type"].startswith("text/plain")
+    assert downloaded.text == "Only buyer A may read this."
+    foreign = client.get(f"/documents/{document_id}", headers=buyer_b)
+    assert foreign.status_code == 404
+    assert foreign.json()["error"]["code"] == "not_found"

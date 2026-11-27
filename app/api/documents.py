@@ -2,17 +2,40 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from ..domain.idempotency import build_intent, canonical_json
 from ..domain.types import Caller
-from ..infra.documents import upload_document
+from ..infra.documents import download_document, list_documents, upload_document
 from ..services import AppServices
 from .deps import get_idempotency_key, get_request_id, get_services, require_buyer
 from .schemas import DocumentUploadRequest
 
 router = APIRouter(prefix="/documents", tags=["documents"])
+
+
+@router.get("")
+def list_owned(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100_000),
+    caller: Caller = Depends(require_buyer),
+    services: AppServices = Depends(get_services),
+) -> dict:
+    return list_documents(services, caller, limit=limit, offset=offset)
+
+
+@router.get("/{document_id}")
+def download_owned(
+    document_id: str,
+    caller: Caller = Depends(require_buyer),
+    services: AppServices = Depends(get_services),
+) -> PlainTextResponse:
+    document, content = download_document(services, caller, document_id)
+    return PlainTextResponse(
+        content=content.decode("utf-8"),
+        headers={"X-Document-ID": document["document_id"]},
+    )
 
 
 @router.post("")

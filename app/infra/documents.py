@@ -14,7 +14,7 @@ from ..domain.clock import utc_now_iso
 from ..domain.idempotency import ReplayIntent, apply_replay, find_replay, save_result
 from ..domain.types import Caller, DomainError
 from .db import write_tx
-from .document_crypto import encrypt_document
+from .document_crypto import decrypt_document, encrypt_document
 from .embeddings import chunk_text, pack_vector
 
 
@@ -218,3 +218,65 @@ def upload_document(
         status="active",
     )
     return {**payload, "idempotent_replay": False}, False
+
+
+def list_documents(services, caller: Caller, *, limit: int, offset: int) -> dict:
+    now_iso = utc_now_iso(services.clock.now())
+    conn = services.connect()
+    try:
+        rows = conn.execute(
+            """SELECT document_id,title,size_bytes,created_at,expires_at,status
+               FROM documents WHERE owner_user_id=? AND status='active' AND expires_at>?
+               ORDER BY created_at DESC,document_id DESC LIMIT ? OFFSET ?""",
+            (caller.user_id, now_iso, limit + 1, offset),
+        ).fetchall()
+    finally:
+        conn.close()
+    has_more = len(rows) > limit
+    return {
+        "items": [_document_payload(row) for row in rows[:limit]],
+        "limit": limit,
+        "offset": offset,
+        "has_more": has_more,
+    }
+
+
+def download_document(services, caller: Caller, document_id: str) -> tuple[dict, bytes]:
+    now = services.clock.now()
+    conn = services.connect()
+    try:
+        row = conn.execute(
+            """SELECT * FROM documents WHERE document_id=? AND owner_user_id=?
+               AND status='active' AND expires_at>?""",
+            (document_id, caller.user_id, utc_now_iso(now)),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        raise DomainError("not_found", "Document not found.", status=404)
+    try:
+        encrypted = services.objects.get(row["object_key"])
+        content = decrypt_document(
+            services.extras["document_key"],
+            encrypted,
+            owner_user_id=caller.user_id,
+            document_id=document_id,
+            key_version=row["key_version"],
+        )
+    except Exception as exc:
+        raise DomainError(
+            "document_storage_unavailable", "Document content is temporarily unavailable.", status=503
+        ) from exc
+    conn = services.connect()
+    try:
+        visible = conn.execute(
+            """SELECT document_id,title,size_bytes,created_at,expires_at,status
+               FROM documents WHERE document_id=? AND owner_user_id=?
+               AND status='active' AND expires_at>?""",
+            (document_id, caller.user_id, utc_now_iso(services.clock.now())),
+        ).fetchone()
+    finally:
+        conn.close()
+    if visible is None:
+        raise DomainError("not_found", "Document not found.", status=404)
+    return _document_payload(visible), content
