@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     price_ttl_seconds: int = Field(default=300, ge=1, le=300)
     price_timeout_seconds: float = Field(default=2.5, gt=0, le=10)
     simulate_price_outage: bool = False
+    # Demo-only: lets a request name a buyer with X-Demo-User instead of a bearer token.
+    # Never grants the operator role. Off unless explicitly enabled.
+    open_demo_access: bool = False
     sip_proposal_ttl_seconds: int = Field(default=900, ge=60, le=3600)
     retention_days: int = Field(default=30, ge=1, le=365)
     conversation_ttl_hours: int = Field(default=24, ge=1, le=720)

@@ -8,7 +8,7 @@ from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from ..domain.types import Caller, DomainError
-from ..infra.auth import authenticate
+from ..infra.auth import authenticate, open_demo_caller
 from ..services import AppServices
 
 _bearer = HTTPBearer(auto_error=False)
@@ -28,6 +28,12 @@ def get_caller(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
     services: AppServices = Depends(get_services),
 ) -> Caller:
+    demo_user = request.headers.get("X-Demo-User")
+    if credentials is None and demo_user is not None and services.settings.open_demo_access:
+        caller = open_demo_caller(demo_user)
+        request.state.user_id = caller.user_id
+        request.state.caller = caller
+        return caller
     if credentials is None or not credentials.credentials:
         raise DomainError(
             "authentication_required", "A valid demo bearer token is required.", status=401

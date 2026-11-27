@@ -114,6 +114,19 @@ def seed_demo_callers(
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
+def open_demo_caller(name: str) -> Caller:
+    """Resolve an X-Demo-User name. Only buyers are reachable without a token."""
+    entry = CREDENTIAL_FILES.get(name.strip()) if isinstance(name, str) else None
+    if entry is None or entry[2] != "buyer":
+        raise DomainError(
+            "authentication_required",
+            "Use X-Demo-User: buyer_a or buyer_b, or send a valid demo bearer token.",
+            status=401,
+        )
+    user_id, tenant_id, role = entry
+    return Caller(user_id=user_id, tenant_id=tenant_id, role=role)
+
+
 def authenticate(token: str, connect: Callable[[], sqlite3.Connection]) -> Caller:
     if not isinstance(token, str) or not token or len(token) > MAX_TOKEN_LENGTH:
         raise DomainError(
