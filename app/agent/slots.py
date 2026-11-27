@@ -25,6 +25,57 @@ _ISO_DATE = re.compile(r"\b[0-9]{4}-[0-9]{2}-[0-9]{2}\b")
 _ANCHOR_DAY = re.compile(r"\b(?:from|on|day)\s+(?:the\s+)?([0-9]{1,2})(?:st|nd|rd|th)?\b")
 
 
+_SCALES = {
+    "hundred": 100,
+    "sau": 100,
+    "thousand": 1000,
+    "hazaar": 1000,
+    "hazar": 1000,
+    "hajar": 1000,
+    "lakh": 100000,
+    "lakhs": 100000,
+    "lac": 100000,
+}
+_UNIT_WORDS = {
+    "one": 1, "ek": 1, "two": 2, "do": 2, "three": 3, "teen": 3, "four": 4, "char": 4,
+    "five": 5, "paanch": 5, "panch": 5, "six": 6, "chhe": 6, "seven": 7, "saat": 7,
+    "eight": 8, "aath": 8, "nine": 9, "nau": 9, "ten": 10, "das": 10, "eleven": 11,
+    "twelve": 12, "fifteen": 15, "twenty": 20, "bees": 20, "twentyfive": 25, "pachees": 25,
+    "thirty": 30, "tees": 30, "forty": 40, "chalis": 40, "fifty": 50, "pachas": 50,
+    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+}  # fmt: skip
+_SCALE_NAMES = "|".join(sorted(_SCALES, key=len, reverse=True))
+_WORD_NAMES = "|".join(sorted(_UNIT_WORDS, key=len, reverse=True))
+_SCALED_DIGITS = re.compile(
+    rf"(?<![\w.,])(?P<n>[0-9]+(?:\.[0-9]+)?)(?:k\b|\s*(?P<s>{_SCALE_NAMES})\b)"
+)
+_SCALED_WORDS = re.compile(
+    rf"\b(?P<n>(?:{_WORD_NAMES})(?:[\s-]+(?:{_WORD_NAMES}))?)\s+(?P<s>{_SCALE_NAMES})\b"
+)
+
+
+def _words_to_number(words: str) -> int | None:
+    parts = re.split(r"[\s-]+", words)
+    values = [_UNIT_WORDS[part] for part in parts]
+    if len(values) == 1:
+        return values[0]
+    if values[0] % 10 == 0 and values[0] >= 20 and values[1] < 10:
+        return values[0] + values[1]
+    return None
+
+
+def _expand_scaled_amounts(normalized: str) -> str:
+    def digits(match: re.Match[str]) -> str:
+        scale = _SCALES[match["s"]] if match["s"] else 1000
+        return format(Decimal(match["n"]) * scale, "f")
+
+    def words(match: re.Match[str]) -> str:
+        number = _words_to_number(match["n"])
+        return match[0] if number is None else str(number * _SCALES[match["s"]])
+
+    return _SCALED_WORDS.sub(words, _SCALED_DIGITS.sub(digits, normalized))
+
+
 def amount_slot(text: str, *, schedule: bool = False) -> Decimal | None:
     normalized = normalize_text(text).translate(str.maketrans("−–—‒", "----"))
     if schedule:
@@ -35,6 +86,7 @@ def amount_slot(text: str, *, schedule: bool = False) -> Decimal | None:
         return None
     normalized = re.sub(r"\b(?:minus|negative)\s+(?=₹?\s*[0-9])", "-", normalized)
     normalized = re.sub(r"-\s+(?=₹?\s*[0-9])", "-", normalized)
+    normalized = _expand_scaled_amounts(normalized)
     matches = list(_NUMBER.finditer(normalized))
     if len(matches) != 1:
         return None
