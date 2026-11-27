@@ -1,0 +1,38 @@
+[
+  {
+    "source_id": "sebi-digital-gold",
+    "version": "v1",
+    "title": "SEBI caution on digital gold",
+    "url": "https://www.sebi.gov.in/media-and-notifications/press-releases/nov-2025/caution-to-public-regarding-dealing-in-digital-gold-_97676.html",
+    "checked_date": "2026-11-27",
+    "topic": "digital_gold_regulation",
+    "excerpt": "SEBI cautions the public about dealing in digital gold. Digital gold products are not regulated by SEBI as securities or commodity derivatives."
+  },
+  {
+    "source_id": "simplify-gold-checkout",
+    "version": "v1",
+    "title": "Simplify Money gold checkout information",
+    "url": "https://www.simplifymoney.in/",
+    "checked_date": "2026-11-27",
+    "topic": "gold_purchase_costs",
+    "excerpt": "A purchase quote uses the displayed buy rate and includes applicable GST. Digital-gold purchases may also include a buy and sell price spread."
+  },
+  {
+    "source_id": "rbi-term-deposits",
+    "version": "v1",
+    "title": "RBI FAQ on term deposits",
+    "url": "https://rbi.org.in/commonman/English/Scripts/FAQs.aspx?Id=325",
+    "checked_date": "2026-11-27",
+    "topic": "term_deposit_liquidity",
+    "excerpt": "Premature withdrawal of a term deposit is subject to the deposit contract and may include a penalty or a changed payout."
+  },
+  {
+    "source_id": "income-tax-portal",
+    "version": "v1",
+    "title": "Income Tax Department e-Filing portal",
+    "url": "https://www.incometax.gov.in/iec/foportal/",
+    "checked_date": "2026-11-27",
+    "topic": "tax_filing",
+    "excerpt": "Income tax return filing due dates depend on the assessment year and taxpayer filing category. Check the current date on the official e-Filing portal."
+  }
+]

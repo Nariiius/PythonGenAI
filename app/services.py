@@ -21,6 +21,7 @@ from .infra.embeddings import HashingEmbedder, SentenceTransformerEmbedder
 from .infra.logging import EventLogger
 from .infra.objects import LocalObjectStore, S3ObjectStore
 from .infra.prices import ConfiguredPriceProvider
+from .infra.sources import seed_public_sources
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "infra" / "migrations"
 
@@ -109,4 +110,5 @@ def build_services(
         objects=objects,
         extras={"document_key": document_key},
     )
+    seed_public_sources(services)
     return services
