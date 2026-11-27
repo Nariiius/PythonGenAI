@@ -62,8 +62,13 @@ FACTS: tuple[tuple[str, str], ...] = (
     (
         "price",
         "The gold rate in this demo is a configured value, not a live market quote. Prices are "
-        "cached for five minutes, and if the price is unavailable and the cache has expired, "
-        "purchases are refused.",
+        "held in a five-minute cache (not refreshed from a live market feed), and if the price is "
+        "unavailable and the cache has expired, purchases are refused.",
+    ),
+    (
+        "history",
+        "Confirmed purchases and SIP instalments appear in the Ledger under Your Account "
+        "(click Refresh to update), and active or paused plans appear under SIPs.",
     ),
     (
         "scope",

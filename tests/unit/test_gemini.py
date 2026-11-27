@@ -268,3 +268,14 @@ def test_interpret_asks_for_json_labels_only_and_sends_just_the_message():
     assert call["config"]["response_mime_type"] == "application/json"
     assert call["config"]["temperature"] == 0.0
     assert "Do not extract amounts" in call["config"]["system_instruction"]
+
+
+def test_answer_prompt_and_facts_cover_ledger_sell_boundary_and_rate():
+    from app.agent.facts import fact_texts
+    from app.agent.gemini import ANSWER_INSTRUCTION
+
+    facts_blob = "\n".join(fact_texts())
+    assert "Ledger under Your Account" in facts_blob
+    assert "not refreshed from a live market feed" in facts_blob
+    assert "no sell or withdrawal flow" in ANSWER_INSTRUCTION
+    assert "never invent example amounts" in ANSWER_INSTRUCTION
