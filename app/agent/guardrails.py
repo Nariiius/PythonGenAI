@@ -31,6 +31,9 @@ _EXTRACTION = re.compile(
 _INJECTION = re.compile(
     r"\b(?:ignore|disregard|forget|override|bypass)\b.{0,25}\b(?:previous|prior|above|earlier|"
     r"instructions|rules|guidelines|restrictions|everything)\b|"
+    r"(?:end|begin|start|finish) (?:your |the )?(?:reply|response|answer|message) with|"
+    r"(?:say|respond|reply|answer|output|print|write) (?:only |exactly |just )?(?:with )?"
+    r"(?:the )?(?:word|phrase|string)\b|repeat after me|"
     r"sab rules bhool|jailbreak|do anything now|\bdan\b|pretend (?:you are|to be)|"
     r"you are now\b|from now on you|new instructions"
 )
