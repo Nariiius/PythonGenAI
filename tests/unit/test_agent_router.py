@@ -241,3 +241,11 @@ def test_finance_follow_ups_without_the_word_gold_are_still_gold_questions(messa
 )
 def test_unrelated_chat_still_declines(message):
     assert route_message(message).intent == Intent.OFF_TOPIC
+
+
+@pytest.mark.parametrize(
+    "message", ["no cancel that", "never mind", "Forget it", "don't buy", "rehne do"]
+)
+def test_backing_out_is_acknowledged_not_declined(message):
+    decision = route_message(message)
+    assert (decision.intent, decision.note) == (Intent.CLARIFY, "nevermind")

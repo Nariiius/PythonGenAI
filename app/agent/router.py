@@ -30,7 +30,7 @@ _HINGLISH_WANT = re.compile(r"\b(?:lena|lene|chahiye|chahie|dena|de do|dedo)\b|�
 _QUESTION = re.compile(r"\?|\b(?:kya|ya|kaise|kyun|kyu|kitna|kab)\b|क्या")
 _GOLD = re.compile(r"\b(?:gold|sona)\b|सोना|सोने")
 _HINGLISH_WORD = re.compile(
-    r"\b(?:bhai|namaste|namaskar|shukriya|dhanyavad|kaise|sona|chahiye|chahie|lelo|le lo|rupay|rupaye|rupaiye|mere|meri|mujhe|mein|"
+    r"\b(?:bhai|namaste|namaskar|rehne|chhodo|shukriya|dhanyavad|kaise|sona|chahiye|chahie|lelo|le lo|rupay|rupaye|rupaiye|mere|meri|mujhe|mein|"
     r"kharid\w*|khareed\w*|lena|lene|karo|karna|kya|nahi|nahin|hai|abhi|kitna|kab|sakta|sakti|hoon|bech\w*|ka|ki|aur)\b"
 )
 _BARE_CONFIRMATION = {
@@ -49,6 +49,11 @@ _THANKS = {
     "thanks", "thank you", "thx", "ty", "thanks a lot", "shukriya", "dhanyavad", "cool",
     "got it", "nice", "great", "hmm", "hmm ok", "alright", "bye", "goodbye", "see you",
     "ok thanks", "okay thanks",
+}  # fmt: skip
+_NEVERMIND = {
+    "no cancel that", "cancel that", "cancel it", "never mind", "nevermind", "forget it",
+    "leave it", "no thanks", "no thank you", "dont buy", "dont buy it", "stop", "not now",
+    "maybe later", "later", "no", "nope", "nahi", "rehne do", "chhodo",
 }  # fmt: skip
 _CONFIRM_FILLER = frozenset("yes yeah yep ok okay please then so and now".split())
 _CONFIRM_PHRASE = re.compile(
@@ -94,6 +99,8 @@ def route_message(text: str) -> RouteDecision:
     bare = normalized.strip(" .!?,")
     if bare in _GREETINGS:
         return RouteDecision(Intent.CLARIFY, language, note="greeting")
+    if bare.replace("'", "").replace("’", "") in _NEVERMIND:
+        return RouteDecision(Intent.CLARIFY, language, note="nevermind")
     if bare in _THANKS:
         return RouteDecision(Intent.CLARIFY, language, note="thanks")
     if bare in _BARE_CONFIRMATION or (_is_confirm_phrase(bare) and amount_slot(text) is None):

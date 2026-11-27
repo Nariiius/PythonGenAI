@@ -346,6 +346,16 @@ def draft_reply(
             )
         return DraftTurn(reply, decision.intent, decision.language, "clarification")
 
+    if decision.intent == Intent.CLARIFY and decision.note == "nevermind":
+        return DraftTurn(
+            "Koi baat nahi, kuch bhi nahi khareeda gaya. Dikhaya gaya quote apne aap expire ho jayega."
+            if hinglish
+            else "No problem, nothing has been bought. Any quote you saw will simply expire on its own.",
+            decision.intent,
+            decision.language,
+            "clarification",
+        )
+
     if decision.intent == Intent.CLARIFY and decision.note == "multiple_requests":
         return DraftTurn(
             "I can handle one request at a time. Tell me whether to start with the SIP or the one-time purchase."
