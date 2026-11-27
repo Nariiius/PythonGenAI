@@ -37,7 +37,11 @@ def read_last_choice(
     ).fetchone()
     if row is None:
         return None, {}
-    return row["turn_id"], json.loads(row["response_json"]).get("follow_up", {})
+    turn = json.loads(row["response_json"])
+    choice = turn.get("follow_up", {})
+    if turn.get("comparison_topic"):
+        choice["comparison_topic"] = turn["comparison_topic"]
+    return row["turn_id"], choice
 
 
 def read_last_reply(
@@ -148,6 +152,10 @@ def follow_up_decision(
 ) -> RouteDecision:
     """Short follow-ups such as "why?" continue the last gold answer instead of being declined."""
     normalized = normalize_text(text)
+    if previous.get("comparison_topic") and requested_chat_language(text):
+        return replace(
+            decision, intent=Intent.GOLD_QA, comparison=True, note=previous["comparison_topic"]
+        )
     if previous.get("kind") == "monthly_preview" and _PASS_ON_OFFER.fullmatch(normalized):
         return replace(decision, intent=Intent.CLARIFY, note="nevermind")
     if (

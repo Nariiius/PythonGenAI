@@ -612,6 +612,8 @@ def chat_turn(
             metadata=draft.metadata,
         )
         payload = {**turn_dict(turn), "idempotent_replay": False}
+        if decision.comparison:
+            payload["comparison_topic"] = draft.metadata["comparison_topic"]
         if requested_language:
             payload["requested_language"] = requested_language.value
         if follow_up:

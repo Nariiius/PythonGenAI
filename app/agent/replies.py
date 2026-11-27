@@ -134,7 +134,11 @@ def draft_reply(
         )
 
     if decision.comparison:
-        is_fd = " fd" in f" {text.casefold()}" or "fixed deposit" in text.casefold()
+        is_fd = (
+            decision.note == "fd_comparison"
+            or " fd" in f" {text.casefold()}"
+            or "fixed deposit" in text.casefold()
+        )
         if is_fd:
             reply = (
                 "Gold ki value market ke saath badalti hai; digital-gold purchase mein GST aur buy/sell spread hota hai. FD ka interest aur tenure bank/product ke terms par depend karta hai; jaldi nikaalne par payout badal sakta hai ya penalty lag sakti hai. Kaunsa fit hai, yeh aapke time horizon, liquidity needs aur risk tolerance par depend karta hai. Digital gold SEBI-regulated nahi hai; yeh personalized investment advice nahi hai."
@@ -155,6 +159,7 @@ def draft_reply(
             decision.language,
             "answered",
             citations=citations,
+            metadata={"comparison_topic": "fd_comparison" if is_fd else "gold_comparison"},
         )
 
     if decision.intent == Intent.PRICE_QUOTE:

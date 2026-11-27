@@ -95,3 +95,10 @@ def test_a_language_switch_lasts_for_this_conversation_only(client, buyer_a):
     assert ask(question, fresh)["language"] == "en"
     ask("switch to English")
     assert ask(question)["language"] == "en"
+
+
+def test_restate_a_comparison_in_hinglish_without_a_model(client, buyer_a):
+    chat(client, buyer_a, "Gold or an FD for a year?")
+    translated = chat(client, buyer_a, "in Hinglish please")
+    assert "FD ka interest" in translated["reply"] and "Gold" in translated["reply"]
+    assert translated["actions"] == []
