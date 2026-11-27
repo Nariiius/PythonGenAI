@@ -31,7 +31,7 @@ _QUESTION = re.compile(r"\?|\b(?:kya|ya|kaise|kyun|kyu|kitna|kab)\b|क्या
 _GOLD = re.compile(r"\b(?:gold|sona)\b|सोना|सोने")
 _HINGLISH_WORD = re.compile(
     r"\b(?:bhai|sona|chahiye|chahie|lelo|le lo|rupay|rupaye|rupaiye|mere|meri|mujhe|mein|"
-    r"kharid\w*|khareed\w*|lena|lene|karo|karna|kya|nahi|nahin|hai|abhi|kitna|ka|ki|aur)\b"
+    r"kharid\w*|khareed\w*|lena|lene|karo|karna|kya|nahi|nahin|hai|abhi|kitna|kab|sakta|sakti|hoon|bech\w*|ka|ki|aur)\b"
 )
 _BARE_CONFIRMATION = {
     "yes": False, "yeah": False, "yep": False, "yes please": False, "yes confirm": False,

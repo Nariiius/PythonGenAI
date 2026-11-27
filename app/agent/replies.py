@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 
-from ..domain.money import calculate_purchase, parse_amount
+from ..domain.money import GST_DIVISOR, calculate_purchase, parse_amount
 from ..domain.pricing import fetch_price
 from ..domain.sips import list_sips
 from ..domain.types import (
@@ -16,6 +17,7 @@ from ..domain.types import (
     Intent,
     Language,
 )
+from .guardrails import normalize_text
 from .router import RouteDecision
 
 SEBI_SOURCE = Citation(
@@ -46,6 +48,34 @@ RBI_TERM_DEPOSIT_SOURCE = Citation(
     date(2026, 11, 27),
     "Premature withdrawal is subject to the deposit contract and may include a penalty.",
 )
+
+
+_GST_PERCENT = f"{(GST_DIVISOR - 1) * 100:.0f}%"
+_TOPICS = (
+    (
+        re.compile(r"\b(?:sell|selling|withdraw|withdrawal|redeem|cash out|bech\w*)\b"),
+        "This demo supports buying gold and SIPs only. There is no sell or withdrawal flow here, so I can’t sell or move gold for you. In general the sell rate is below the buy rate, so the spread matters if you exit early.",
+        "Yeh demo sirf gold buy aur SIP support karta hai. Yahan sell ya withdrawal flow nahi hai, isliye main gold sell ya move nahi kar sakta. Aam taur par sell rate buy rate se kam hota hai, isliye jaldi exit karne par spread matter karta hai.",
+    ),
+    (
+        re.compile(r"\b(?:gst|fees?|charges?|spread|kharcha)\b"),
+        f"A purchase carries {_GST_PERCENT} GST, and the buy rate is above the sell rate (the spread). In this demo the amount you enter is the total you pay, with GST taken out of it. Ask “how much gold for 500 rupees” for an exact breakdown.",
+        f"Purchase par {_GST_PERCENT} GST lagta hai, aur buy rate sell rate se upar hota hai (spread). Is demo mein aap jo amount dete hain wahi total payable hota hai, GST usi mein se alag hota hai. Exact breakdown ke liye “500 rupees ka gold kitna milega” poochein.",
+    ),
+    (
+        re.compile(r"\b(?:sebi|regulat\w*|legal)\b"),
+        "Digital gold is not SEBI-regulated, so SEBI’s investor-protection rules for securities don’t cover it. Check the provider’s terms, custody and audit arrangements before you buy. This isn’t personalized investment advice.",
+        "Digital gold SEBI-regulated nahi hai, isliye securities par lagne wale SEBI ke investor-protection rules isme lagu nahi hote. Khareedne se pehle provider ke terms, custody aur audit arrangement check karein. Yeh personalized investment advice nahi hai.",
+    ),
+)
+
+
+def _topic_reply(text: str, hinglish: bool) -> str | None:
+    normalized = normalize_text(text)
+    for pattern, english, hindi in _TOPICS:
+        if pattern.search(normalized):
+            return hindi if hinglish else english
+    return None
 
 
 def draft_reply(
@@ -319,7 +349,10 @@ def draft_reply(
         if hinglish
         else "Gold prices can move both ways, and GST plus the buy/sell spread add cost. Returns aren’t guaranteed. Digital gold is not SEBI-regulated, and this isn’t personalized investment advice."
     )
-    if brief:
+    topic = _topic_reply(text, hinglish)
+    if topic is not None:
+        reply = topic
+    elif brief:
         reply = (
             "Gold ka price badal sakta hai aur GST plus spread lagta hai. Digital gold SEBI-regulated nahi hai. Yeh personalized advice nahi hai."
             if hinglish

@@ -375,3 +375,30 @@ def test_chat_text_cannot_confirm_and_mixed_requests_create_nothing(
     assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
     assert db.execute("SELECT COUNT(*) FROM sips").fetchone()[0] == 0
     assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize(
+    ("message", "language", "fragments"),
+    [
+        ("What is GST on gold?", "en", ("3% GST", "total you pay")),
+        ("what are the charges on gold?", "en", ("3% GST", "spread")),
+        ("Can I sell my gold?", "en", ("no sell or withdrawal flow", "spread")),
+        ("withdraw all my gold", "en", ("no sell or withdrawal flow",)),
+        ("Is digital gold SEBI regulated?", "en", ("not SEBI-regulated", "custody")),
+        ("bhai gold ka GST kitna lagta hai?", "hinglish", ("3% GST", "Is demo mein")),
+        ("gold kab bech sakta hoon?", "hinglish", ("sell ya withdrawal",)),
+    ],
+)
+def test_gold_questions_get_topic_specific_answers(client, buyer_a, message, language, fragments):
+    turn = client.post("/chat", headers=buyer_a, json={"message": message}).json()
+    assert (turn["intent"], turn["language"], turn["outcome"]) == ("gold_qa", language, "answered")
+    for fragment in fragments:
+        assert fragment in turn["reply"]
+    assert turn["actions"] == []
+    assert {citation["source_id"] for citation in turn["citations"]} >= {"sebi-digital-gold"}
+
+
+def test_unmatched_gold_questions_keep_the_general_risk_answer(client, buyer_a):
+    turn = client.post("/chat", headers=buyer_a, json={"message": "Is gold safe?"}).json()
+    assert "Returns aren’t guaranteed" in turn["reply"]
+    assert "not SEBI-regulated" in turn["reply"]
