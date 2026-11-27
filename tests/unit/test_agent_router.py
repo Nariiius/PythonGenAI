@@ -49,6 +49,21 @@ def test_gold_and_fd_comparison_is_explicitly_deterministic():
         assert decision.comparison is True
 
 
+def test_private_document_queries_are_routed_deterministically():
+    for message in (
+        "What do my uploaded notes say about gold fees?",
+        "What does my document say about the spread?",
+        "Mere notes mein gold ka fee kya hai?",
+    ):
+        decision = route_message(message)
+        assert decision.intent == Intent.GOLD_QA
+        assert decision.document_query is True
+        assert decision.comparison is False
+
+    public_question = route_message("What are gold fees?")
+    assert public_question.document_query is False
+
+
 @pytest.mark.parametrize(
     "message",
     [

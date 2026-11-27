@@ -12,6 +12,7 @@ dependencies = [
   "boto3==1.35.90",
   "structlog==24.4.0",
   "google-genai==1.75.0",
+  "sentence-transformers==6.3.0",
 ]
 
 [project.optional-dependencies]

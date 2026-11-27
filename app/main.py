@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from .api.chat import router as chat_router
 from .api.dashboard import WEB_DIR
 from .api.dashboard import router as dashboard_router
+from .api.documents import router as documents_router
 from .api.errors import domain_error_handler, unhandled_error_handler, validation_error_handler
 from .api.gold import router as gold_router
 from .api.memory import router as memory_router
@@ -81,5 +82,6 @@ def create_app(
     app.include_router(chat_router)
     app.include_router(memory_router)
     app.include_router(privacy_router)
+    app.include_router(documents_router)
     app.include_router(sips_router)
     return app
