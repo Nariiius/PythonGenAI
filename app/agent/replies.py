@@ -252,10 +252,20 @@ def draft_reply(
 
     if decision.intent == Intent.SIP_INTENT:
         if decision.amount is None or decision.frequency is None:
+            if decision.amount is None:
+                question = (
+                    "Har instalment mein kitne rupaye rakhna chahenge?"
+                    if hinglish
+                    else "How much would you like to put into each instalment?"
+                )
+            else:
+                question = (
+                    "Bas frequency batayein — daily, weekly ya monthly?"
+                    if hinglish
+                    else "Which frequency works for you — daily, weekly or monthly?"
+                )
             return DraftTurn(
-                "Rupees mein amount aur daily, weekly ya monthly frequency batayein."
-                if hinglish
-                else "Please share the rupee amount and daily, weekly or monthly frequency.",
+                question,
                 decision.intent,
                 decision.language,
                 "clarification",

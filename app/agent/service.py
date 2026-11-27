@@ -463,7 +463,7 @@ def chat_turn(
         request_id=request_id,
         brief=preferences.get("detail_level") == "brief",
     )
-    follow_up = next_choice(services.settings, decision, continued=continued)
+    follow_up = next_choice(services.settings, decision)
     private_document_ids: tuple[str, ...] = ()
     if decision.document_query:
         draft, private_document_ids = _answer_document_query(
@@ -489,14 +489,25 @@ def chat_turn(
         raw_amount = draft.metadata.get("amount")
         if draft.intent == Intent.BUY_INTENT and raw_amount is not None:
             purchase_terms = prepare_purchase(services, Decimal(raw_amount), request_id=request_id)
-        elif draft.intent == Intent.SIP_INTENT and raw_amount is not None:
+        elif draft.intent == Intent.SIP_INTENT:
             if decision.note == "revised_amount":
                 requested = date.fromisoformat(last_proposal["start_date"])
                 anchor = last_proposal["anchor_day"]
+            elif continued and previous.get("schedule"):
+                saved = previous["schedule"]
+                requested = date.fromisoformat(saved["start"]) if saved["start"] else None
+                anchor = saved["anchor"]
             else:
                 requested, anchor = sip_date_slots(message, today_ist(now))
-            sip_request = SipRequest(Decimal(raw_amount), decision.frequency, requested, anchor)
+            if follow_up and (requested or anchor is not None):
+                follow_up["schedule"] = {
+                    "start": requested.isoformat() if requested else None,
+                    "anchor": anchor,
+                }
+            if raw_amount is not None:
+                sip_request = SipRequest(Decimal(raw_amount), decision.frequency, requested, anchor)
     except DomainError as exc:
+        follow_up = None
         draft = _proposal_error(draft, exc)
 
     with write_tx(services.connect) as conn:

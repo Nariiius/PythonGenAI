@@ -211,6 +211,10 @@ def monthly_preview_offer(
 
 def _selection(text: str) -> tuple[str, Intent, Frequency | None] | None:
     choice = normalize_text(text).strip(".! ")
+    cadence = re.search(r" (daily|weekly|monthly)$", choice)
+    amount_text = choice[: cadence.start()] if cadence else choice
+    if standalone_rupees(amount_text) is not None:
+        return "amount_reply", Intent.CLARIFY, Frequency(cadence[1]) if cadence else None
     assent = " ".join(re.findall(r"[\w']+", choice))
     if assent and _PREVIEW_YES.fullmatch(assent):
         return "monthly_preview", Intent.SIP_INTENT, Frequency.MONTHLY
@@ -259,6 +263,23 @@ def resolve_choice(decision: RouteDecision, text: str, previous: dict) -> RouteD
     if selected is None or selected[0] != previous.get("kind"):
         return decision
     _, intent, cadence = selected
+    if previous["kind"] == "amount_reply":
+        intent = Intent(previous["intent"])
+        if cadence and intent == Intent.BUY_INTENT:
+            return decision
+        amount = standalone_rupees(
+            re.sub(r" (?:daily|weekly|monthly)$", "", normalize_text(text).strip(".! "))
+        )
+        if cadence is None and previous.get("frequency"):
+            cadence = Frequency(previous["frequency"])
+        return replace(
+            decision,
+            intent=intent,
+            amount=amount,
+            frequency=cadence,
+            language=Language(previous["language"]),
+            note="details_supplied",
+        )
     amount = None if intent == Intent.GOLD_QA else Decimal(previous["amount_inr"])
     if previous["kind"] == "monthly_preview":
         return replace(
@@ -269,15 +290,23 @@ def resolve_choice(decision: RouteDecision, text: str, previous: dict) -> RouteD
             language=Language(previous["language"]),
             note="monthly_preview",
         )
-    return replace(decision, intent=intent, amount=amount, frequency=cadence)
+    language = Language(previous.get("language", decision.language))
+    return replace(decision, intent=intent, amount=amount, frequency=cadence, language=language)
 
 
-def next_choice(settings, decision: RouteDecision, *, continued: bool) -> dict | None:
+def next_choice(settings, decision: RouteDecision) -> dict | None:
+    if decision.amount is None and decision.intent in {Intent.BUY_INTENT, Intent.SIP_INTENT}:
+        return {
+            "kind": "amount_reply",
+            "intent": decision.intent.value,
+            "frequency": decision.frequency,
+            "language": decision.language.value,
+        }
     if decision.amount is None:
         return None
     if decision.intent == Intent.CLARIFY:
         kind = "investment_options"
-    elif continued and decision.intent == Intent.SIP_INTENT and decision.frequency is None:
+    elif decision.intent == Intent.SIP_INTENT and decision.frequency is None:
         kind = "sip_frequency"
     else:
         return None
@@ -289,4 +318,4 @@ def next_choice(settings, decision: RouteDecision, *, continued: bool) -> dict |
         )
     except DomainError:
         return None
-    return {"kind": kind, "amount_inr": format(amount, ".2f")}
+    return {"kind": kind, "amount_inr": format(amount, ".2f"), "language": decision.language.value}

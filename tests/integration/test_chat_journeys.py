@@ -26,3 +26,29 @@ def test_repricing_after_a_purchase_question_stays_informational(client, buyer_a
     revised = chat(client, buyer_a, "What about 700 instead?")
     assert revised["quote"]["total_inr"] == "700.00" and revised["actions"] == []
     assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 1
+
+
+def test_answers_to_missing_details_are_scoped_to_the_question(client, buyer_a, buyer_b, db):
+    chat(client, buyer_a, "I'd like to buy some gold")
+    assert chat(client, buyer_b, "₹650 please")["actions"] == []
+    result = chat(client, buyer_a, "₹650 please")
+    assert result["proposal"]["breakdown"]["total_inr"] == "650.00"
+    chat(client, buyer_a, "mujhe gold kharidna hai")
+    assert chat(client, buyer_a, "500 rupaye")["language"] == "hinglish"
+    chat(client, buyer_a, "I'd like a weekly SIP")
+    sip = chat(client, buyer_a, "350 rupees")["proposal"]
+    assert (sip["total_inr"], sip["frequency"]) == ("350.00", "weekly")
+    assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
+
+
+def test_sip_slots_survive_three_turns_and_keyless_replays(client, buyer_a, db):
+    def say(message):
+        return client.post("/chat", headers=buyer_a, json={"message": message}).json()
+
+    say("Start a SIP from 2030-04-10")
+    assert say("750")["outcome"] == "clarification"
+    final = say("monthly")
+    assert final["proposal"]["start_date"] == "2030-04-10"
+    assert final["proposal"]["total_inr"] == "750.00"
+    assert say("monthly") == {**final, "idempotent_replay": True}
+    assert db.execute("SELECT COUNT(*) FROM sips").fetchone()[0] == 0
