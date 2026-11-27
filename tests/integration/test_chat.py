@@ -535,3 +535,19 @@ def test_ledger_limits_and_rate_questions_answer_without_creating_proposals(clie
     rate = client.post("/chat", headers=buyer_a, json={"message": "mujhe gold nahi kharidna, bas rate jaanna hai"}).json()
     assert rate["intent"] == "price_quote" and "₹7768.00/g" in rate["reply"]
     assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0
+
+
+def test_casual_ok_acknowledges_chat_unless_a_proposal_is_pending(client, buyer_a):
+    ack = client.post(
+        "/chat", headers={**buyer_a, "Idempotency-Key": "ok-1"}, json={"message": "ok"}
+    ).json()
+    assert "Got it!" in ack["reply"] and ack["reason_code"] == "ack"
+    client.post(
+        "/chat",
+        headers={**buyer_a, "Idempotency-Key": "ok-buy"},
+        json={"message": "Buy gold worth 500 rupees"},
+    )
+    confirm = client.post(
+        "/chat", headers={**buyer_a, "Idempotency-Key": "ok-2"}, json={"message": "ok"}
+    ).json()
+    assert confirm["reason_code"] == "confirmation_requires_button"
