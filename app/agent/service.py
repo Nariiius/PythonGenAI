@@ -28,6 +28,7 @@ from ..infra.db import read_tx, write_tx
 from ..infra.history import LIVE_TURN_DOCUMENTS
 from ..services import AppServices
 from .context import (
+    latest_offer_id,
     next_choice,
     read_last_choice,
     read_preferences,
@@ -328,7 +329,12 @@ def chat_turn(
     now = services.clock.now()
     with read_tx(services.connect) as conn:
         privacy_version = _privacy_version(conn, caller.user_id)
-        intent = namespace_fallback(intent, f"privacy:{privacy_version}", secret=services.secret)
+        offer_id = ""
+        if not intent.explicit:
+            offer_id = latest_offer_id(conn, caller.user_id, conversation_id, now, message)
+            intent = namespace_fallback(
+                intent, f"privacy:{privacy_version}:offer:{offer_id}", secret=services.secret
+            )
         replay = _chat_replay(conn, intent, now)
     if replay:
         services.logger.emit(
@@ -451,7 +457,7 @@ def chat_turn(
             return apply_replay(replay.payload), True
         if continued:
             latest_id, _ = read_last_choice(conn, caller.user_id, active_conversation_id, now)
-            if latest_id != previous_id:
+            if latest_id != previous_id or (not intent.explicit and previous_id != offer_id):
                 raise DomainError(
                     "chat_context_changed",
                     "The conversation changed. Repeat your selection or enter the full request.",

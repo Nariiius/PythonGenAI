@@ -53,36 +53,55 @@ def resolve_language(
     return decision
 
 
-def resolve_choice(decision: RouteDecision, text: str, previous: dict) -> RouteDecision:
+def _selection(text: str) -> tuple[str, Intent, Frequency | None] | None:
     choice = normalize_text(text).strip(".! ")
-    kind = previous.get("kind")
-    if kind == "investment_options":
-        if choice in {
-            "one-time purchase",
-            "one-time purchase quote",
-            "one time purchase",
-            "one-time quote",
-        }:
-            return replace(
-                decision, intent=Intent.BUY_INTENT, amount=Decimal(previous["amount_inr"])
-            )
-        if choice in {"gold overview", "overview", "gold overview please"}:
-            return replace(decision, intent=Intent.GOLD_QA, amount=None)
-        if re.fullmatch(r"(?:a )?(?:(?:daily|weekly|monthly) )?sip(?: plan)?", choice):
-            return replace(
-                decision,
-                intent=Intent.SIP_INTENT,
-                amount=Decimal(previous["amount_inr"]),
-                frequency=frequency_slot(choice),
-            )
-    if kind == "sip_frequency" and choice in {item.value for item in Frequency}:
-        return replace(
-            decision,
-            intent=Intent.SIP_INTENT,
-            amount=Decimal(previous["amount_inr"]),
-            frequency=Frequency(choice),
-        )
-    return decision
+    if choice in {
+        "one-time purchase",
+        "one-time purchase quote",
+        "one time purchase",
+        "one-time quote",
+    }:
+        return "investment_options", Intent.BUY_INTENT, None
+    if choice in {"gold overview", "overview", "gold overview please"}:
+        return "investment_options", Intent.GOLD_QA, None
+    if re.fullmatch(r"(?:a )?(?:(?:daily|weekly|monthly) )?sip(?: plan)?", choice):
+        return "investment_options", Intent.SIP_INTENT, frequency_slot(choice)
+    if choice in {item.value for item in Frequency}:
+        return "sip_frequency", Intent.SIP_INTENT, Frequency(choice)
+    return None
+
+
+def latest_offer_id(
+    conn, user_id: str, conversation_id: str | None, now: datetime, text: str
+) -> str:
+    selected = _selection(text)
+    if selected is None:
+        return ""
+    row = conn.execute(
+        """SELECT t.turn_id FROM turns t JOIN conversations c USING (conversation_id)
+           WHERE t.owner_user_id=? AND c.owner_user_id=t.owner_user_id AND c.expires_at>?
+             AND ((? IS NULL AND c.is_default=1) OR c.conversation_id=?)
+             AND t.created_at>=? AND json_extract(t.response_json,'$.follow_up.kind')=?
+           ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1""",
+        (
+            user_id,
+            utc_now_iso(now),
+            conversation_id,
+            conversation_id,
+            utc_now_iso(now - timedelta(minutes=6)),
+            selected[0],
+        ),
+    ).fetchone()
+    return row["turn_id"] if row else ""
+
+
+def resolve_choice(decision: RouteDecision, text: str, previous: dict) -> RouteDecision:
+    selected = _selection(text)
+    if selected is None or selected[0] != previous.get("kind"):
+        return decision
+    _, intent, cadence = selected
+    amount = None if intent == Intent.GOLD_QA else Decimal(previous["amount_inr"])
+    return replace(decision, intent=intent, amount=amount, frequency=cadence)
 
 
 def next_choice(settings, decision: RouteDecision, *, continued: bool) -> dict | None:

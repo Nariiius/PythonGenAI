@@ -290,6 +290,12 @@ def test_chat_uses_only_current_owned_context_to_complete_investment_choices(
     completed = chat("daily", owner_conversation).json()
     assert completed["proposal"]["total_inr"] == "500.00"
     assert completed["proposal"]["frequency"] == "daily"
+    chat("I want to invest 900", owner_conversation)
+    new_choice = chat("One-time purchase", owner_conversation).json()
+    assert new_choice["proposal"]["breakdown"]["total_inr"] == "900.00"
+    assert new_choice["proposal"]["proposal_id"] != choice["proposal"]["proposal_id"]
+    retry = chat("One-time purchase", owner_conversation).json()
+    assert retry == {**new_choice, "idempotent_replay": True}
     assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
 
 
