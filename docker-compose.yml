@@ -29,7 +29,7 @@ services:
       S3_BUCKET: simplify-documents
       S3_ACCESS_KEY: simplify-local
       S3_SECRET_KEY: local-only-not-for-production
-    command: ["sh", "-c", "python -m scripts.init_bucket && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+    command: ["sh", "-c", "python -m scripts.init_bucket && exec uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000"]
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
