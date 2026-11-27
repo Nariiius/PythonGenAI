@@ -177,7 +177,9 @@ def preview_sip(
         stored = find_replay(conn, intent, now)
         if stored:
             return apply_replay(stored.payload), True
-        payload = store_sip_proposal(conn, services, caller, request, now=now, request_id=request_id)
+        payload = store_sip_proposal(
+            conn, services, caller, request, now=now, request_id=request_id
+        )
         save_result(
             conn, intent, payload, now, http_status=201, expires_at=parse_utc(payload["expires_at"])
         )
@@ -445,7 +447,9 @@ def execute_slot(
         minimum=services.settings.min_purchase_inr,
         maximum=services.settings.max_purchase_inr,
     )
-    snapshot = fetch_price(services, purpose="transaction", request_id=stamp_id)
+    snapshot = fetch_price(
+        services, purpose="transaction", request_id=stamp_id, user_id=row["owner_user_id"]
+    )
     breakdown = calculate_purchase(
         total, snapshot.price_inr_per_gram, maximum=services.settings.max_purchase_inr
     )
@@ -512,8 +516,12 @@ def execute_slot(
                 "sip_id": sip_id,
                 "ledger_tx_id": ledger_id,
                 "scheduled_date": scheduled_date.isoformat(),
-                "total_inr": format(total, ".2f"),
+                **breakdown.as_strings(),
                 "price_source": snapshot.price_source,
+                "price_inr_per_gram": format(breakdown.buy_price_per_gram, ".2f"),
+                "price_observed_at": utc_now_iso(snapshot.observed_at),
+                "price_stale": snapshot.price_stale,
+                "status": "committed",
             },
         )
         receipt = Receipt(
@@ -568,7 +576,9 @@ def run_due(services, *, through_date: date | None = None, limit: int = 50) -> R
         request_id = str(uuid.uuid4())
         try:
             result = execute_slot(
-                services, row["sip_id"], date.fromisoformat(row["next_run_date"]),
+                services,
+                row["sip_id"],
+                date.fromisoformat(row["next_run_date"]),
                 request_id=request_id,
             )
         except DomainError as exc:

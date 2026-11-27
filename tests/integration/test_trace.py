@@ -107,3 +107,42 @@ def test_quote_trace_matches_caller_request_and_outage(client, buyer_a, buyer_b,
                 assert event["error_code"] == "price_unavailable"
             if source != "configured":
                 assert event["reason_code"] == "price_outage_simulated"
+
+
+def test_audit_jsonl_preserves_exact_receipt_breakdowns(client, buyer_a, services):
+    from datetime import UTC, date, datetime
+
+    from app.domain.clock import FixedClock
+    from app.domain.sips import run_due
+    from app.infra.audit import drain_outbox
+
+    day = date(2027, 2, 1)
+    services.clock = FixedClock(datetime(2027, 2, 1, 14, 0, tzinfo=UTC))
+    receipts = {}
+    for resource, extras in (("purchases", {}), ("sips", {"frequency": "daily"})):
+        preview = client.post(
+            f"/{resource}/preview", headers=buyer_a, json={"total_inr": "333.33", **extras}
+        ).json()
+        approved = client.post(
+            f"/{resource}", headers=buyer_a, json={"proposal_id": preview["proposal_id"]}
+        ).json()
+        if resource == "sips":
+            assert run_due(services, through_date=day).committed == 1
+            approved = client.get(
+                f"/sips/{approved['sip_id']}/instalments", headers=buyer_a
+            ).json()["items"][0]
+        receipts[approved["ledger_tx_id"]] = approved
+
+    drain_outbox(services)
+    owner = client.get("/me", headers=buyer_a).json()["user_id"]
+    events = load_events(services.settings.log_path, owner)
+    committed = {
+        event.data["ledger_tx_id"]: event.data
+        for event in events
+        if event.data.get("event_id") and "ledger_tx_id" in event.data
+    }
+    assert committed.keys() == receipts.keys()
+    for ledger_id, receipt in receipts.items():
+        event = committed[ledger_id]
+        assert {key: event[key] for key in receipt["breakdown"]} == receipt["breakdown"]
+        assert event["price_observed_at"] == receipt["price"]["observed_at"]

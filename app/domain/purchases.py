@@ -98,12 +98,14 @@ def _stored_response(
     return stored
 
 
-def prepare_purchase(services, total: Decimal, *, request_id: str = "internal") -> PurchaseTerms:
+def prepare_purchase(
+    services, total: Decimal, *, request_id: str = "internal", user_id: str | None = None
+) -> PurchaseTerms:
     if total < services.settings.min_purchase_inr or total > services.settings.max_purchase_inr:
         raise DomainError(
             "amount_out_of_range", "Amount is outside the permitted range.", status=422
         )
-    snapshot = fetch_price(services, purpose="transaction", request_id=request_id)
+    snapshot = fetch_price(services, purpose="transaction", request_id=request_id, user_id=user_id)
     if not snapshot.usable or snapshot.observed_at is None:
         raise DomainError(
             "price_unavailable",
@@ -195,7 +197,7 @@ def preview_purchase(
     if stored is not None:
         return apply_replay(stored.payload), True
 
-    terms = prepare_purchase(services, total, request_id=request_id)
+    terms = prepare_purchase(services, total, request_id=request_id, user_id=caller.user_id)
     with write_tx(services.connect) as conn:
         now = services.clock.now()
         stored = find_replay(conn, intent, now)
@@ -212,9 +214,7 @@ def preview_purchase(
         payload = store_purchase_proposal(
             conn, services, caller, terms, now=now, request_id=request_id
         )
-        expires_at = (
-            None if intent.explicit else min(terms.expires_at, now + timedelta(seconds=60))
-        )
+        expires_at = None if intent.explicit else min(terms.expires_at, now + timedelta(seconds=60))
         save_result(conn, intent, payload, now, http_status=201, expires_at=expires_at)
     services.logger.emit(
         "proposal_created",
@@ -268,7 +268,7 @@ def confirm_purchase(
     # observation for later quotes.  A probe failure never invalidates terms.
     provider_is_available = False
     with suppress(DomainError):
-        probe = fetch_price(services, purpose="info", request_id=request_id)
+        probe = fetch_price(services, purpose="info", request_id=request_id, user_id=caller.user_id)
         provider_is_available = probe.price_source == "configured"
     try:
         with write_tx(services.connect) as conn:
@@ -374,9 +374,13 @@ def confirm_purchase(
                 fields={
                     "proposal_id": proposal_id,
                     "ledger_tx_id": ledger_tx_id,
-                    "total_inr": format(terms.breakdown.total_inr, ".2f"),
+                    **terms.breakdown.as_strings(),
                     "price_source": locked.price_source,
                     "price_inr_per_gram": format(terms.breakdown.buy_price_per_gram, ".2f"),
+                    "price_observed_at": utc_now_iso(locked.observed_at),
+                    "price_stale": locked.price_stale,
+                    "status": "committed",
+                    "idempotency_key": intent.key_digest,
                 },
             )
             receipt = Receipt(
