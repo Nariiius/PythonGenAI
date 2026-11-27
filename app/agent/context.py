@@ -171,6 +171,28 @@ def follow_up_decision(
     return decision
 
 
+def requested_chat_language(text: str) -> Language | None:
+    match = re.fullmatch(
+        r"(?:please )?(?:(?:reply|answer|say that|continue|switch) )?(?:in |to )?"
+        r"(english|hinglish)(?: please)?[.?!]*",
+        normalize_text(text),
+    )
+    return (Language.EN if match[1] == "english" else Language.HINGLISH) if match else None
+
+
+def read_chat_language(conn, user_id, conversation_id, now) -> Language | None:
+    row = conn.execute(
+        """SELECT json_extract(t.response_json,'$.requested_language') FROM turns t
+           JOIN conversations c USING (conversation_id)
+           WHERE t.owner_user_id=? AND c.owner_user_id=t.owner_user_id AND c.expires_at>?
+             AND ((? IS NULL AND c.is_default=1) OR c.conversation_id=?)
+             AND json_extract(t.response_json,'$.requested_language') IS NOT NULL
+           ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1""",
+        (user_id, utc_now_iso(now), conversation_id, conversation_id),
+    ).fetchone()
+    return Language(row[0]) if row else None
+
+
 def resolve_language(
     decision: RouteDecision, text: str, preferences: dict[str, str]
 ) -> RouteDecision:

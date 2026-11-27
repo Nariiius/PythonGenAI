@@ -34,10 +34,12 @@ from .context import (
     latest_offer_id,
     monthly_preview_offer,
     next_choice,
+    read_chat_language,
     read_last_choice,
     read_last_proposal,
     read_last_reply,
     read_preferences,
+    requested_chat_language,
     resolve_choice,
     resolve_language,
 )
@@ -361,11 +363,18 @@ def chat_turn(
     now = services.clock.now()
     with read_tx(services.connect) as conn:
         privacy_version = _privacy_version(conn, caller.user_id)
+        requested_language = requested_chat_language(message)
+        thread_language = requested_language or read_chat_language(
+            conn, caller.user_id, conversation_id, now
+        )
         offer_id = ""
         if not intent.explicit:
             offer_id = latest_offer_id(conn, caller.user_id, conversation_id, now, message)
             intent = namespace_fallback(
-                intent, f"privacy:{privacy_version}:offer:{offer_id}", secret=services.secret
+                intent,
+                f"privacy:{privacy_version}:offer:{offer_id}"
+                + (f":lang:{thread_language}" if thread_language else ""),
+                secret=services.secret,
             )
         replay = _chat_replay(conn, intent, now)
     if replay:
@@ -446,6 +455,8 @@ def chat_turn(
     )
 
     initial = resolve_language(route_message(message), message, preferences)
+    if thread_language:
+        initial = replace(initial, language=thread_language)
     initial = amend_decision(initial, message, last_proposal)
     initial = follow_up_decision(initial, message, last_reply, previous)
     decision = resolve_choice(initial, message, previous)
@@ -601,6 +612,8 @@ def chat_turn(
             metadata=draft.metadata,
         )
         payload = {**turn_dict(turn), "idempotent_replay": False}
+        if requested_language:
+            payload["requested_language"] = requested_language.value
         if follow_up:
             payload["follow_up"] = follow_up
         expiry = now + timedelta(hours=services.settings.conversation_ttl_hours)

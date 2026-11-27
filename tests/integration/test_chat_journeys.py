@@ -78,3 +78,20 @@ def test_after_a_purchase_the_assistant_points_to_the_actual_ledger(client, buye
     decline = chat(client, buyer_a, "don't buy anything")
     assert decline["outcome"] == "clarification" and decline["actions"] == []
     assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 1
+
+
+def test_a_language_switch_lasts_for_this_conversation_only(client, buyer_a):
+    def ask(message, conversation=None):
+        return client.post(
+            "/chat", headers=buyer_a, json={"message": message, "conversation_id": conversation}
+        ).json()
+
+    question = "Are returns guaranteed?"
+    assert ask(question)["language"] == "en"
+    ask("in Hinglish please")
+    switched = ask(question)
+    assert switched["language"] == "hinglish" and "nahi" in switched["reply"]
+    fresh = client.post("/conversations", headers=buyer_a).json()["conversation_id"]
+    assert ask(question, fresh)["language"] == "en"
+    ask("switch to English")
+    assert ask(question)["language"] == "en"
