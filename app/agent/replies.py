@@ -233,9 +233,9 @@ def draft_reply(
                 exc.message, decision.intent, decision.language, "rejected", reason_code=exc.code
             )
         return DraftTurn(
-            "A quote is ready for your review. It will only be recorded if you confirm it before expiry."
+            f"A quote is ready for your review: ₹{amount:.2f} of gold. It will only be recorded if you confirm it before expiry."
             if not hinglish
-            else "Quote ready hai. Expiry se pehle aap confirm karoge tabhi purchase record hoga.",
+            else f"Quote ready hai: ₹{amount:.2f} ka gold. Expiry se pehle aap confirm karoge tabhi purchase record hoga.",
             decision.intent,
             decision.language,
             "proposal_pending",
@@ -255,9 +255,9 @@ def draft_reply(
                 "clarification",
             )
         return DraftTurn(
-            "I can prepare this SIP schedule for your review. No instalments are charged until due and pricing is available."
+            f"I can prepare this SIP for your review: ₹{decision.amount:.2f} {decision.frequency.value}. No instalments are charged until due and pricing is available."
             if not hinglish
-            else "SIP schedule review ke liye ready kar sakta hoon. Due date aur available price ke bina koi instalment nahi chalegi.",
+            else f"SIP review ke liye ready hai: ₹{decision.amount:.2f} {decision.frequency.value}. Due date aur available price ke bina koi instalment nahi chalegi.",
             decision.intent,
             decision.language,
             "proposal_pending",

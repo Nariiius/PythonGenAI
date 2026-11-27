@@ -485,3 +485,13 @@ def test_amending_a_pending_proposal_makes_a_new_confirmable_one(client, buyer_a
     assert changed["proposal"]["kind"] == "sip"
     assert sip["proposal"]["proposal_id"] != changed["proposal"]["proposal_id"]
     assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
+
+
+def test_proposal_replies_state_the_amount_the_buyer_asked_for(client, buyer_a):
+    def say(message):
+        headers = {**buyer_a, "Idempotency-Key": __import__("uuid").uuid4().hex}
+        return client.post("/chat", headers=headers, json={"message": message}).json()
+
+    assert "₹333.33 of gold" in say("Buy gold worth 333.33 rupees")["reply"]
+    assert "₹250.00 weekly" in say("start a weekly SIP of 250")["reply"]
+    assert "₹1000.00 ka gold" in say("1000 ka gold le lo mere liye")["reply"]
