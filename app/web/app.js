@@ -6,6 +6,7 @@ let conversationId = "";
 let sessionGeneration = 0;
 let pendingChat = null;
 const actionRequests = new Map();
+const chatSipActions = [];
 
 // In open demo mode the server accepts these names instead of a token.
 const DEMO_USERS = new Set(["buyer_a", "buyer_b"]);
@@ -19,6 +20,7 @@ function resetAccount() {
   conversationId = "";
   pendingChat = null;
   actionRequests.clear();
+  chatSipActions.length = 0;
   byId("token").value = "";
   byId("message").value = "";
   byId("message").disabled = true;
@@ -79,7 +81,7 @@ function addLine(kind, text) {
   return line;
 }
 
-function addAction(line, action) {
+function addAction(line, action, { trackSip = false } = {}) {
   const session = sessionGeneration;
   const proposals = { confirm_purchase: "/purchases", confirm_sip: "/sips" };
   const transition = { pause_sip: "pause", resume_sip: "resume", cancel_sip: "cancel" }[action.kind];
@@ -94,6 +96,7 @@ function addAction(line, action) {
   button.type = "button";
   button.textContent = action.label;
   button.disabled = actionRequests.get(identity)?.finished || false;
+  if (trackSip && action.sip_id) chatSipActions.push({ button, action });
   button.addEventListener("click", async () => {
     if (session !== sessionGeneration || !userId) return;
     let request = actionRequests.get(identity);
@@ -168,7 +171,7 @@ function showTurn(turn) {
       `Confirm before ${proposal.expires_at}`,
     ].join("\n"));
   }
-  for (const action of turn.actions || []) addAction(approval, action);
+  for (const action of turn.actions || []) addAction(approval, action, { trackSip: true });
   for (const citation of turn.citations || []) {
     const source = document.createElement("a");
     source.href = citation.url;
@@ -204,6 +207,15 @@ async function refreshAccount(session = sessionGeneration) {
     if (sip.status === "active") addAction(row, { kind: "pause_sip", label: "Pause", sip_id: sip.sip_id, expected_version: sip.version });
     if (sip.status === "paused") addAction(row, { kind: "resume_sip", label: "Resume", sip_id: sip.sip_id, expected_version: sip.version });
     if (sip.status !== "cancelled") addAction(row, { kind: "cancel_sip", label: "Cancel", sip_id: sip.sip_id, expected_version: sip.version });
+  }
+  const sipsById = new Map(sips.items.map((sip) => [sip.sip_id, sip]));
+  for (const entry of chatSipActions) {
+    const current = sipsById.get(entry.action.sip_id);
+    if (!current) continue;
+    const expectedStatus = { pause_sip: "active", resume_sip: "paused" }[entry.action.kind];
+    const valid = current.version === entry.action.expected_version
+      && (expectedStatus ? current.status === expectedStatus : current.status !== "cancelled");
+    if (!valid) entry.button.disabled = true;
   }
 }
 
@@ -282,7 +294,7 @@ byId("chat-form").addEventListener("submit", async (event) => {
     if (session !== sessionGeneration) return;
     conversationId = result.conversation_id;
     showTurn(result);
-    if (result.outcome !== "unavailable") pendingChat = null;
+    pendingChat = null;
   } catch (error) {
     if (session !== sessionGeneration) return;
     if (!retryable(error)) pendingChat = null;
