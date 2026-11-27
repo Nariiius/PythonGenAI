@@ -21,6 +21,7 @@ from ..services import AppServices
 from .gemini import validate_generated_reply
 from .guardrails import normalize_text
 from .replies import draft_reply
+from .retrieval import retrieve
 from .router import route_message
 from .slots import anchor_day_slot
 
@@ -39,7 +40,11 @@ def _generate_conversational_reply(
     now,
     request_id: str,
 ) -> tuple[DraftTurn, str]:
-    if decision.comparison or draft.intent not in {Intent.GOLD_QA, Intent.CLARIFY}:
+    if (
+        decision.comparison
+        or decision.document_query
+        or draft.intent not in {Intent.GOLD_QA, Intent.CLARIFY}
+    ):
         return draft, "offline"
     generator = services.text_generator
     if generator is None:
@@ -124,6 +129,73 @@ def _generate_conversational_reply(
             error_code="model_unavailable",
         )
         return draft, "offline_fallback"
+
+
+def _answer_document_query(
+    services: AppServices,
+    caller: Caller,
+    draft: DraftTurn,
+    query: str,
+    *,
+    request_id: str,
+) -> tuple[DraftTurn, tuple[str, ...]]:
+    try:
+        hits = retrieve(services, caller, query, limit=2, private_only=True)
+    except Exception:
+        services.logger.emit(
+            "document_search_failed",
+            request_id=request_id,
+            user_id=caller.user_id,
+            status="unavailable",
+            error_code="document_search_unavailable",
+        )
+        reply = (
+            "Document search is temporarily unavailable. Please try again shortly."
+            if draft.language.value == "en"
+            else "Document search abhi unavailable hai. Thodi der baad try karein."
+        )
+        return (
+            replace(
+                draft,
+                reply=reply,
+                outcome="unavailable",
+                reason_code="document_search_unavailable",
+            ),
+            (),
+        )
+
+    if not hits:
+        reply = (
+            "I couldn't find a matching passage in your active uploaded documents."
+            if draft.language.value == "en"
+            else "Aapke active uploaded documents mein matching passage nahi mila."
+        )
+        return replace(draft, reply=reply, outcome="answered", citations=()), ()
+
+    excerpts = []
+    citations = []
+    document_ids = []
+    for hit in hits[:2]:
+        body = hit.body.strip()
+        excerpt = body[:500].rstrip() + ("…" if len(body) > 500 else "")
+        excerpts.append(f"• {hit.title}: “{excerpt}”")
+        citations.append(replace(hit.citation(), excerpt=excerpt))
+        if hit.document_id and hit.document_id not in document_ids:
+            document_ids.append(hit.document_id)
+    intro = (
+        "Matching text from your uploaded documents (not independently verified):"
+        if draft.language.value == "en"
+        else "Aapke uploaded documents se matching text (independently verify nahi kiya hai):"
+    )
+    return (
+        replace(
+            draft,
+            reply=f"{intro}\n" + "\n".join(excerpts),
+            outcome="answered",
+            citations=tuple(citations),
+        ),
+        tuple(document_ids),
+    )
 
 
 def chat_turn(
@@ -214,6 +286,11 @@ def chat_turn(
 
     decision = route_message(message)
     draft = draft_reply(services, caller, decision, message)
+    private_document_ids: tuple[str, ...] = ()
+    if decision.document_query:
+        draft, private_document_ids = _answer_document_query(
+            services, caller, draft, message, request_id=request_id
+        )
     draft, model_mode = _generate_conversational_reply(
         services, caller, message, decision, draft, now=now, request_id=request_id
     )
@@ -338,6 +415,10 @@ def chat_turn(
                 utc_now_iso(now),
                 json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
             ),
+        )
+        conn.executemany(
+            "INSERT INTO turn_documents(turn_id,document_id) VALUES (?,?)",
+            [(turn_id, document_id) for document_id in private_document_ids],
         )
         conn.execute(
             "UPDATE conversations SET updated_at=?,expires_at=? WHERE conversation_id=? AND owner_user_id=?",
