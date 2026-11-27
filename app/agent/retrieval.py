@@ -53,12 +53,14 @@ def _source_joins() -> str:
                                 WHERE p2.source_id=c.source_id)"""
 
 
-def _access_filter(*, include_private: bool) -> str:
-    if not include_private:
-        return "c.source_id IS NOT NULL AND ps.source_id IS NOT NULL"
-    return """((c.source_id IS NOT NULL AND ps.source_id IS NOT NULL)
-             OR (c.document_id IS NOT NULL AND d.owner_user_id=?
-                 AND d.status='active' AND d.expires_at>?))"""
+def _access_filter(*, include_private: bool, private_only: bool) -> str:
+    public_clause = "(c.source_id IS NOT NULL AND ps.source_id IS NOT NULL)"
+    private_clause = "(c.document_id IS NOT NULL AND d.owner_user_id=? AND d.status='active' AND d.expires_at>?)"
+    if private_only:
+        return private_clause
+    if include_private:
+        return f"({public_clause} OR {private_clause})"
+    return public_clause
 
 
 def _hit(row, *, lexical_rank: int | None = None) -> ChunkHit:
@@ -83,12 +85,13 @@ def lexical_candidates(
     now_iso: str,
     limit: int = 12,
     include_private: bool = True,
+    private_only: bool = False,
 ):
     terms = _query_terms(query)
     if not terms:
         return []
     parameters: list = [_fts_query(query)]
-    if include_private:
+    if include_private or private_only:
         parameters.extend((owner_user_id, now_iso))
     parameters.append(max(1, min(limit, 50)))
     rows = conn.execute(
@@ -97,7 +100,7 @@ def lexical_candidates(
                    COALESCE(ps.checked_date,substr(d.created_at,1,10)) AS checked_date
             FROM chunks_fts JOIN chunks c ON c.chunk_id=chunks_fts.rowid
             {_source_joins()}
-            WHERE chunks_fts MATCH ? AND {_access_filter(include_private=include_private)}
+            WHERE chunks_fts MATCH ? AND {_access_filter(include_private=include_private, private_only=private_only)}
             ORDER BY bm25(chunks_fts),c.chunk_id LIMIT ?""",
         parameters,
     ).fetchall()
@@ -114,12 +117,13 @@ def semantic_candidates(
     dimension: int,
     limit: int = 12,
     include_private: bool = True,
+    private_only: bool = False,
 ) -> list[ChunkHit]:
     query_norm = sqrt(sum(float(value) ** 2 for value in embedding))
     if dimension < 1 or len(embedding) != dimension or not query_norm:
         return []
     parameters: list = []
-    if include_private:
+    if include_private or private_only:
         parameters.extend((owner_user_id, now_iso))
     parameters.append(embedding_version)
     rows = conn.execute(
@@ -127,7 +131,7 @@ def semantic_candidates(
                    c.embedding_version,COALESCE(ps.url,'/documents/' || d.document_id) AS url,
                    COALESCE(ps.checked_date,substr(d.created_at,1,10)) AS checked_date
             FROM chunks c {_source_joins()}
-            WHERE {_access_filter(include_private=include_private)}
+            WHERE {_access_filter(include_private=include_private, private_only=private_only)}
               AND c.embedding_version=? LIMIT 10000""",
         parameters,
     ).fetchall()
@@ -182,7 +186,13 @@ def rank_candidates(
 
 
 def retrieve(
-    services, caller, query: str, *, limit: int = 3, include_private: bool = True
+    services,
+    caller,
+    query: str,
+    *,
+    limit: int = 3,
+    include_private: bool = True,
+    private_only: bool = False,
 ) -> list[ChunkHit]:
     vectors = services.embedder.encode([query])
     if not vectors:
@@ -197,6 +207,7 @@ def retrieve(
             now_iso=now_iso,
             limit=12,
             include_private=include_private,
+            private_only=private_only,
         )
         semantic = semantic_candidates(
             conn,
@@ -207,6 +218,7 @@ def retrieve(
             dimension=services.embedder.dimension,
             limit=12,
             include_private=include_private,
+            private_only=private_only,
         )
     finally:
         conn.close()

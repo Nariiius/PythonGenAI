@@ -2,7 +2,13 @@ from dataclasses import replace
 
 import pytest
 
-from app.agent.retrieval import ChunkHit, lexical_candidates, rank_candidates, semantic_candidates
+from app.agent.retrieval import (
+    ChunkHit,
+    lexical_candidates,
+    rank_candidates,
+    retrieve,
+    semantic_candidates,
+)
 from app.domain.clock import utc_now_iso
 from app.domain.idempotency import build_intent
 from app.domain.types import Caller
@@ -158,6 +164,26 @@ def test_public_only_search_does_not_expose_private_document_chunks(services):
     finally:
         conn.close()
     assert lexical == semantic == []
+
+
+def test_private_only_search_excludes_public_sources(services):
+    caller = _caller(services)
+    _upload(services, caller, "private-aurora", "aurora retention fee is 17 rupees")
+    body = "aurora retention fee is 17 rupees"
+    vector = pack_vector(services.embedder.encode([body])[0], dimension=services.embedder.dimension)
+    with write_tx(services.connect) as conn:
+        conn.execute(
+            "INSERT INTO public_sources(source_id,version,title,url,checked_date,topic,excerpt) VALUES (?,?,?,?,?,?,?)",
+            ("public-aurora-private-test", "v1", "Aurora public guide", "https://example.test/aurora", "2026-11-27", "fees", body),
+        )
+        conn.execute(
+            "INSERT INTO chunks(source_id,document_id,ordinal,title,body,vector,embedding_version) VALUES (?,NULL,0,?,?,?,?)",
+            ("public-aurora-private-test", "Aurora public guide", body, vector, services.embedder.version),
+        )
+
+    hits = retrieve(services, caller, "aurora retention fee", private_only=True)
+    assert hits
+    assert all(hit.document_id is not None for hit in hits)
 
 
 def test_hybrid_rank_rewards_both_matches_and_uses_stable_ties():
