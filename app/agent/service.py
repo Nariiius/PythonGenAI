@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from dataclasses import replace
 from datetime import timedelta
@@ -13,10 +14,11 @@ from ..domain.idempotency import ReplayIntent, apply_replay, build_intent, find_
 from ..domain.purchases import preview_purchase
 from ..domain.serializers import turn_dict
 from ..domain.sips import preview_sip
-from ..domain.types import Action, Caller, DomainError, DraftTurn, SipRequest, Turn
+from ..domain.types import Action, Caller, DomainError, DraftTurn, Intent, SipRequest, Turn
 from ..infra.budgets import take_budget
 from ..infra.db import write_tx
 from ..services import AppServices
+from .gemini import validate_generated_reply
 from .guardrails import normalize_text
 from .replies import draft_reply
 from .router import route_message
@@ -25,6 +27,103 @@ from .slots import anchor_day_slot
 
 def _safe_message(intent: str, text: str) -> str:
     return f"{intent} chars={len(text)}"
+
+
+def _generate_conversational_reply(
+    services: AppServices,
+    caller: Caller,
+    message: str,
+    decision,
+    draft: DraftTurn,
+    *,
+    now,
+    request_id: str,
+) -> tuple[DraftTurn, str]:
+    if decision.comparison or draft.intent not in {Intent.GOLD_QA, Intent.CLARIFY}:
+        return draft, "offline"
+    generator = services.text_generator
+    if generator is None:
+        return draft, "offline_fallback"
+    try:
+        budget = take_budget(
+            services,
+            caller,
+            bucket="gemini_chat",
+            now=now,
+            caller_limit=services.settings.gemini_rate_per_minute,
+            global_limit=services.settings.gemini_global_per_minute,
+            window_seconds=60,
+        )
+    except DomainError:
+        services.logger.emit(
+            "model_fallback",
+            request_id=request_id,
+            user_id=caller.user_id,
+            model_mode="offline_fallback",
+            status="budget_unavailable",
+            error_code="model_budget_unavailable",
+        )
+        return draft, "offline_fallback"
+    if not budget.allowed:
+        services.logger.emit(
+            "model_fallback",
+            request_id=request_id,
+            user_id=caller.user_id,
+            model_mode="offline_fallback",
+            status="budget_exhausted",
+            error_code="model_budget_exhausted",
+        )
+        return draft, "offline_fallback"
+
+    started = time.perf_counter()
+    try:
+        generated = generator.generate(
+            message=message,
+            approved_reply=draft.reply,
+            intent=draft.intent.value,
+            language=draft.language.value,
+        )
+        latency_ms = round((time.perf_counter() - started) * 1000)
+        reply = validate_generated_reply(generated.text, approved_reply=draft.reply)
+        if reply is None:
+            services.logger.emit(
+                "model_fallback",
+                request_id=request_id,
+                user_id=caller.user_id,
+                model_mode="offline_fallback",
+                model_version=generated.model_version,
+                prompt_version=services.settings.gemini_prompt_version,
+                latency_ms=latency_ms,
+                status="output_rejected",
+                error_code="model_output_rejected",
+            )
+            return draft, "offline_fallback"
+        services.logger.emit(
+            "model_attempted",
+            request_id=request_id,
+            user_id=caller.user_id,
+            model_mode="model_assisted",
+            model_version=generated.model_version,
+            prompt_version=services.settings.gemini_prompt_version,
+            latency_ms=latency_ms,
+            token_usage={"input": generated.input_tokens, "output": generated.output_tokens},
+            status="completed",
+        )
+        return replace(draft, reply=reply), "model_assisted"
+    except Exception:
+        latency_ms = round((time.perf_counter() - started) * 1000)
+        services.logger.emit(
+            "model_fallback",
+            request_id=request_id,
+            user_id=caller.user_id,
+            model_mode="offline_fallback",
+            model_version=services.settings.gemini_model,
+            prompt_version=services.settings.gemini_prompt_version,
+            latency_ms=latency_ms,
+            status="provider_error",
+            error_code="model_unavailable",
+        )
+        return draft, "offline_fallback"
 
 
 def chat_turn(
@@ -115,6 +214,9 @@ def chat_turn(
 
     decision = route_message(message)
     draft = draft_reply(services, caller, decision, message)
+    draft, model_mode = _generate_conversational_reply(
+        services, caller, message, decision, draft, now=now, request_id=request_id
+    )
     proposal_payload = None
     try:
         if draft.intent.value == "buy_intent" and draft.metadata.get("amount"):
@@ -207,7 +309,7 @@ def chat_turn(
         created_at=now,
         language=draft.language,
         intent=draft.intent,
-        model_mode="offline",
+        model_mode=model_mode,
         outcome=draft.outcome,
         citations=draft.citations,
         actions=draft.actions,
@@ -232,7 +334,7 @@ def chat_turn(
                 _safe_message(draft.intent.value, message),
                 draft.intent.value,
                 draft.language.value,
-                "offline",
+                model_mode,
                 utc_now_iso(now),
                 json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
             ),
@@ -254,7 +356,7 @@ def chat_turn(
                 "turn_id": turn_id,
                 "intent": draft.intent.value,
                 "language": draft.language.value,
-                "model_mode": "offline",
+                "model_mode": model_mode,
                 "message_safe": _safe_message(draft.intent.value, message),
                 "proposal_id": draft.proposal_id,
             },
@@ -275,7 +377,7 @@ def chat_turn(
         turn_id=turn_id,
         intent=draft.intent.value,
         language=draft.language.value,
-        model_mode="offline",
+        model_mode=model_mode,
         message_preview=_safe_message(draft.intent.value, message),
         proposal_id=draft.proposal_id,
         security_event=decision.security_event,
