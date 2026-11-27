@@ -45,3 +45,9 @@ class MemoryRequest(StrictModel):
     key: str = Field(min_length=1, max_length=32)
     value: str = Field(min_length=1, max_length=32)
     consent: bool
+
+
+class DocumentUploadRequest(StrictModel):
+    title: str = Field(min_length=1, max_length=120)
+    text: str = Field(min_length=1, max_length=32_768)
+    synthetic: bool = False
