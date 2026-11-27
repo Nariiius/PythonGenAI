@@ -182,3 +182,18 @@ def test_model_calls_are_logged_with_version_and_usage_but_not_text(client, buye
     assert '"event_type":"model_attempted"' in log
     assert "gemini-test" in log and "chat-answer.v2" in log
     assert "time horizon" not in log
+
+
+def test_learning_about_a_sip_answers_the_question_before_discussing_setup(
+    client, buyer_a, services
+):
+    message = "My friend keeps saying SIP. What even is a gold SIP?"
+    first = chat(client, buyer_a, message)
+    assert first["intent"] == "gold_qa" and "day’s price" in first["reply"]
+    assert first["actions"] == []
+    generator = FakeGenerator(answer="You can pause a SIP when you need a break.")
+    services.text_generator = generator
+    second = chat(client, buyer_a, "Can I pause a SIP if I need a break?")
+    assert second["reply"] == generator.answer_text
+    assert generator.answers[-1]["previous_reply"] == first["reply"]
+    assert second["actions"] == []

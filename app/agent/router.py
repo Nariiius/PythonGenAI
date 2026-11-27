@@ -78,6 +78,11 @@ _RECURRING = re.compile(
     r"\b(?:every|each)\s+(?:day|week|month)\b|\b(?:daily|weekly|monthly)\b|"
     r"\bhar\s+(?:din|hafte|mahine|maheene)\b|\broz\b"
 )
+_SIP_QUESTION = re.compile(
+    r"\b(?:what (?:even )?(?:is|are|if|happens|does)|how (?:does|do|would|much)|"
+    r"can i (?:pause|skip|stop|cancel)|could i (?:pause|skip)|tell me about|explain|"
+    r"kya (?:hai|hota)|kaise (?:kaam|chalta))\b"
+)
 _SAVING_VERB = re.compile(r"\b(?:invest\w*|save|saving|put|add|lagana|lagao|bachat|dalna|daalna)\b")
 _NEGATED = re.compile(r"\b(?:no|not|never|don['’]t|mat|nahi|nahin)\b|नहीं|मत")
 
@@ -152,6 +157,8 @@ def route_message(text: str) -> RouteDecision:
         and "tax" in normalized
     ):
         return RouteDecision(Intent.TAX_OR_FINANCE_OOB, language)
+    if re.search(r"\bsips?\b", normalized) and _SIP_QUESTION.search(normalized):
+        return RouteDecision(Intent.GOLD_QA, language, note="sip_question")
     if (
         "pause" in normalized
         and ("sip" in normalized or "investment" in normalized)

@@ -382,6 +382,15 @@ def draft_reply(
         if hinglish
         else "Gold prices can move both ways, and GST plus the buy/sell spread add cost. Returns aren’t guaranteed. Digital gold is not SEBI-regulated, and this isn’t personalized investment advice."
     )
+    if decision.note == "sip_question":
+        reply = (
+            "Gold SIP mein aap ek amount aur schedule chunte hain. Har baar us din ke rate par "
+            "gold milta hai. Break chahiye toh aage ki instalments pause kar sakte hain."
+            if hinglish
+            else "With a gold SIP, you pick an amount and how often to buy. Each instalment buys "
+            "gold at that day’s price. You can pause the schedule when you need a break."
+        )
+        return DraftTurn(reply, Intent.GOLD_QA, decision.language, "answered")
     topic = _topic_reply(text, hinglish)
     if topic is not None:
         reply = topic
