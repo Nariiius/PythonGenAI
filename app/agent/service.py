@@ -58,6 +58,7 @@ def _model_task(decision, draft: DraftTurn, previous: tuple[str, str] | None) ->
     if (
         draft.intent == Intent.OFF_TOPIC
         and decision.security_event is None
+        and decision.note != "out_of_scope"
         and previous is not None
         and previous[1] != Intent.OFF_TOPIC.value
     ):

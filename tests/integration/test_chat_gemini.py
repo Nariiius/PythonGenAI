@@ -62,6 +62,17 @@ def test_follow_up_the_router_cannot_place_continues_the_conversation(client, bu
     assert len(generator.answers) == 2
 
 
+def test_clearly_out_of_scope_requests_are_declined_not_treated_as_follow_ups(
+    client, buyer_a, services
+):
+    generator = FakeGenerator(rephrase="That one is outside what I can do, but gold is my thing.")
+    services.text_generator = generator
+    chat(client, buyer_a, "Is gold a good investment right now?")
+    declined = chat(client, buyer_a, "Book me a cab to the airport")
+    assert (declined["intent"], declined["outcome"]) == ("off_topic", "declined")
+    assert len(generator.answers) == 1 and len(generator.rephrases) == 1
+
+
 def test_injection_after_a_gold_answer_is_still_refused_without_the_model(
     client, buyer_a, services
 ):

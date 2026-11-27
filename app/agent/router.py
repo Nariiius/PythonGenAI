@@ -63,7 +63,7 @@ def route_message(text: str) -> RouteDecision:
             note="confirm_in_chat",
         )
     if any(word in normalized for word in ("cab", "taxi", "airport")):
-        return RouteDecision(Intent.OFF_TOPIC, language)
+        return RouteDecision(Intent.OFF_TOPIC, language, note="out_of_scope")
     document_cues = (
         "my document",
         "my documents",
