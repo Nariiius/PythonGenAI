@@ -116,3 +116,30 @@ def test_chat_accepts_unambiguous_indian_grouped_budget(client, buyer_a):
         "/chat", headers=buyer_a, json={"message": "Buy ₹1,25,000.50 of gold."}
     )
     assert response.json()["proposal"]["breakdown"]["total_inr"] == "125000.50"
+
+
+@pytest.mark.parametrize(
+    ("suffix", "requested", "effective"),
+    [
+        ("starting today", "2028-02-28", "2028-02-28"),
+        ("starting tomorrow", "2028-02-29", "2028-02-29"),
+        ("starting yesterday", "2028-02-27", "2028-02-29"),
+        ("starting on 2028-03-08", "2028-03-08", "2028-03-08"),
+        ("starting kal", None, None),
+        ("starting next Monday", None, None),
+        ("starting on 2028-02-30", None, None),
+    ],
+)
+def test_chat_sip_start_terms_at_ist_day_boundary(client, buyer_a, services, suffix, requested, effective):
+    services.clock = FixedClock(datetime(2028, 2, 27, 18, 30, tzinfo=UTC))
+    response = client.post(
+        "/chat", headers=buyer_a, json={"message": f"Start SIP of 250 daily {suffix}"}
+    )
+    result = response.json()
+    if requested is None:
+        assert result["outcome"] == "clarification"
+        assert result["reason_code"] == "sip_start_unclear"
+        assert result["actions"] == []
+    else:
+        assert result["proposal"]["requested_start_date"] == requested
+        assert result["proposal"]["start_date"] == effective

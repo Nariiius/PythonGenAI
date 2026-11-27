@@ -19,11 +19,10 @@ from ..infra.budgets import take_budget
 from ..infra.db import write_tx
 from ..services import AppServices
 from .gemini import validate_generated_reply
-from .guardrails import normalize_text
 from .replies import draft_reply
 from .retrieval import retrieve
 from .router import route_message
-from .slots import anchor_day_slot
+from .slots import sip_date_slots
 
 
 def _safe_message(intent: str, text: str) -> str:
@@ -356,16 +355,7 @@ def chat_turn(
             )
         elif draft.intent.value == "sip_intent" and draft.metadata.get("amount"):
             amount = Decimal(draft.metadata["amount"])
-            normalized = normalize_text(message)
-            today = today_ist(now)
-            requested = (
-                today - timedelta(days=1)
-                if "yesterday" in normalized or "kal" in normalized
-                else None
-            )
-            anchor = anchor_day_slot(message)
-            if decision.frequency.value != "monthly":
-                anchor = None
+            requested, anchor = sip_date_slots(message, today_ist(now))
             internal_intent = build_intent(
                 caller,
                 "sip.preview",
@@ -405,7 +395,11 @@ def chat_turn(
             reply=exc.message,
             intent=draft.intent,
             language=draft.language,
-            outcome="unavailable" if exc.status == 503 else "rejected",
+            outcome=(
+                "unavailable" if exc.status == 503
+                else "clarification" if exc.code == "sip_start_unclear"
+                else "rejected"
+            ),
             reason_code=exc.code,
         )
 

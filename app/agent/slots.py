@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from datetime import date, timedelta
 from decimal import Decimal
 
-from ..domain.types import Frequency
+from ..domain.types import DomainError, Frequency
 from .guardrails import normalize_text
 
 _NUMBER = re.compile(
@@ -61,3 +62,37 @@ def frequency_slot(text: str) -> Frequency | None:
 def anchor_day_slot(text: str) -> int | None:
     match = _ANCHOR_DAY.search(_ISO_DATE.sub(" ", normalize_text(text)))
     return int(match.group(1)) if match else None
+
+
+_RELATIVE_SIP_START = re.compile(r"\b(?:today|tomorrow|yesterday|aaj)\b")
+_DATE_CUE = re.compile(
+    r"\b(?:start(?:ing)? (?:on|from)|begin(?:ning)?|effective|from|on|next|kal|parso|"
+    r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+    r"january|february|march|april|june|july|august|september|october|november|december)\b"
+)
+
+
+def sip_date_slots(text: str, today: date) -> tuple[date | None, int | None]:
+    normalized = normalize_text(text)
+    dates = _ISO_DATE.findall(normalized)
+    relatives = _RELATIVE_SIP_START.findall(normalized)
+    anchor = anchor_day_slot(text)
+    if (
+        len(dates) + len(relatives) <= 1
+        and not re.search(r"\b(?:kal|parso)\b", normalized)
+    ):
+        if dates:
+            try:
+                return date.fromisoformat(dates[0]), anchor
+            except ValueError:
+                pass
+        elif relatives:
+            offset = {"today": 0, "aaj": 0, "tomorrow": 1, "yesterday": -1}[relatives[0]]
+            return today + timedelta(days=offset), anchor
+        elif not _DATE_CUE.search(_ANCHOR_DAY.sub(" ", normalized)):
+            return None, anchor
+    raise DomainError(
+        "sip_start_unclear",
+        "Please specify the start date as YYYY-MM-DD, today, tomorrow or yesterday.",
+        status=422,
+    )
