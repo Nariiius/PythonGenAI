@@ -16,7 +16,10 @@ from .config import Settings
 from .domain.clock import Clock, SystemClock
 from .infra.auth import load_or_create_secret, seed_demo_callers
 from .infra.db import initialize_db, migrate, open_db
+from .infra.document_crypto import load_or_create_key
+from .infra.embeddings import HashingEmbedder, SentenceTransformerEmbedder
 from .infra.logging import EventLogger
+from .infra.objects import LocalObjectStore, S3ObjectStore
 from .infra.prices import ConfiguredPriceProvider
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "infra" / "migrations"
@@ -64,6 +67,28 @@ def build_services(
             timeout_seconds=settings.gemini_timeout_seconds,
             max_output_tokens=settings.gemini_max_output_tokens,
         )
+    if objects is None:
+        if settings.object_store == "s3":
+            objects = S3ObjectStore(
+                endpoint_url=settings.s3_endpoint,
+                bucket=settings.s3_bucket,
+                access_key=settings.s3_access_key,
+                secret_key=settings.s3_secret_key,
+                region=settings.s3_region,
+            )
+        else:
+            objects = LocalObjectStore(settings.documents_dir)
+    document_key = load_or_create_key(settings.resolved_secrets_dir)
+    if embedder is None:
+        model_path = settings.embedding_model_path
+        if model_path is not None and model_path.is_dir():
+            embedder = SentenceTransformerEmbedder(
+                str(model_path),
+                dimension=settings.embedding_dimension,
+                version=settings.embedding_version,
+            )
+        else:
+            embedder = HashingEmbedder(settings.embedding_dimension)
     initialize_db(settings.resolved_db_path)
 
     def connect() -> sqlite3.Connection:
@@ -82,5 +107,6 @@ def build_services(
         text_generator=text_generator,
         embedder=embedder,
         objects=objects,
+        extras={"document_key": document_key},
     )
     return services
