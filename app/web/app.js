@@ -134,7 +134,7 @@ function addAction(line, action) {
 function showTurn(turn) {
   const line = addLine("assistant", turn.reply);
   const modelLabels = {
-    model_assisted: "Gemini wording",
+    model_assisted: "Gemini",
     offline_fallback: "Deterministic fallback",
     offline: "Deterministic response",
   };
