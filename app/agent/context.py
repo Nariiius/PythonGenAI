@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from ..domain.clock import utc_now_iso
 from ..domain.money import parse_amount
-from ..domain.types import DomainError, Frequency, Intent, Language
+from ..domain.types import DomainError, DraftTurn, Frequency, Intent, Language
 from .guardrails import normalize_text
 from .router import RouteDecision
 from .slots import amount_slot, frequency_slot
@@ -138,8 +138,46 @@ def resolve_language(
     return decision
 
 
+_PREVIEW_YES = re.compile(
+    r"(?:(?:yes|yeah|yep|sure|okay|ok|haan|han|sounds good|theek hai)(?: please)?(?: |$))?"
+    r"(?:(?:please )?(?:show me|let's see|let me see|dikh[aā]o|dikha do)"
+    r"(?: (?:that|it|the schedule|the monthly (?:one|plan|version)|please))?)?"
+)
+_QUOTE_ONLY = re.compile(
+    r"\b(?:just (?:browsing|looking|curious|the (?:quote|price|numbers))|no thanks|"
+    r"one[- ]time only|one[- ]off only|no (?:sip|plan|offers)|don't (?:sell|pitch)|sirf)\b"
+)
+
+
+def monthly_preview_offer(
+    conn, user_id, conversation_id, draft: DraftTurn, text: str
+) -> dict | None:
+    if (
+        draft.quote is None
+        or draft.price is None
+        or draft.price.price_source != "configured"
+        or _QUOTE_ONLY.search(normalize_text(text))
+    ):
+        return None
+    already_offered = conn.execute(
+        """SELECT 1 FROM turns WHERE owner_user_id=? AND conversation_id=?
+           AND json_extract(response_json,'$.follow_up.kind')='monthly_preview' LIMIT 1""",
+        (user_id, conversation_id),
+    ).fetchone()
+    if already_offered:
+        return None
+    return {
+        "kind": "monthly_preview",
+        "amount_inr": format(draft.quote.total_inr, ".2f"),
+        "language": draft.language.value,
+    }
+
+
 def _selection(text: str) -> tuple[str, Intent, Frequency | None] | None:
     choice = normalize_text(text).strip(".! ")
+    assent = " ".join(re.findall(r"[\w']+", choice))
+    if assent and _PREVIEW_YES.fullmatch(assent):
+        return "monthly_preview", Intent.SIP_INTENT, Frequency.MONTHLY
     if choice in {
         "one-time purchase",
         "one-time purchase quote",
@@ -186,6 +224,15 @@ def resolve_choice(decision: RouteDecision, text: str, previous: dict) -> RouteD
         return decision
     _, intent, cadence = selected
     amount = None if intent == Intent.GOLD_QA else Decimal(previous["amount_inr"])
+    if previous["kind"] == "monthly_preview":
+        return replace(
+            decision,
+            intent=intent,
+            amount=amount,
+            frequency=cadence,
+            language=Language(previous["language"]),
+            note="monthly_preview",
+        )
     return replace(decision, intent=intent, amount=amount, frequency=cadence)
 
 

@@ -22,7 +22,7 @@ from ..domain.idempotency import (
 from ..domain.purchases import prepare_purchase, store_purchase_proposal
 from ..domain.serializers import turn_dict
 from ..domain.sips import store_sip_proposal
-from ..domain.types import Caller, DomainError, DraftTurn, Intent, SipRequest, Turn
+from ..domain.types import Caller, DomainError, DraftTurn, Intent, Language, SipRequest, Turn
 from ..infra.budgets import take_budget
 from ..infra.db import read_tx, write_tx
 from ..infra.history import LIVE_TURN_DOCUMENTS
@@ -32,6 +32,7 @@ from .context import (
     amend_decision,
     follow_up_decision,
     latest_offer_id,
+    monthly_preview_offer,
     next_choice,
     read_last_choice,
     read_last_proposal,
@@ -442,17 +443,18 @@ def chat_turn(
     initial = resolve_language(route_message(message), message, preferences)
     initial = amend_decision(initial, message, last_proposal)
     initial = follow_up_decision(initial, message, last_reply)
-    initial = interpret_message(
-        services,
-        caller,
-        message,
-        initial,
-        now=now,
-        request_id=request_id,
-        previous_reply=last_reply[0] if last_reply else None,
-    )
     decision = resolve_choice(initial, message, previous)
     continued = decision != initial
+    if not continued:
+        decision = interpret_message(
+            services,
+            caller,
+            message,
+            initial,
+            now=now,
+            request_id=request_id,
+            previous_reply=last_reply[0] if last_reply else None,
+        )
     draft = draft_reply(
         services,
         caller,
@@ -529,6 +531,28 @@ def chat_turn(
                 proposal_id=proposal_id,
                 metadata={**draft.metadata, "proposal": proposal},
             )
+        if proposal and decision.note == "monthly_preview":
+            start = proposal["start_date"]
+            amount = proposal["total_inr"]
+            reply = (
+                f"Har mahine ₹{amount} ka plan aisa dikhega. Pehli instalment {start} ko hogi. "
+                "Dates dekh lijiye. Plan tabhi shuru hoga jab aap confirm karenge."
+                if draft.language == Language.HINGLISH
+                else f"Here’s how ₹{amount} a month would look. Your first instalment would be "
+                f"on {start}. You can review the dates below and decide whether to start."
+            )
+            draft = replace(draft, reply=reply)
+        offer = monthly_preview_offer(conn, caller.user_id, active_conversation_id, draft, message)
+        if offer:
+            amount = offer["amount_inr"]
+            invitation = (
+                f"Har mahine ₹{amount} alag rakhna ho toh monthly gold SIP ka schedule dikhaun?"
+                if draft.language == Language.HINGLISH
+                else f"If you set aside ₹{amount} each month, a gold SIP could do that regularly. "
+                "Want to see the schedule?"
+            )
+            draft = replace(draft, reply=f"{draft.reply} {invitation}")
+            follow_up = offer
         turn_id = str(uuid.uuid4())
         turn = Turn(
             conversation_id=active_conversation_id,

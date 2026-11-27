@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from datetime import date
 
+from ..domain.clock import IST
 from ..domain.money import GST_DIVISOR, calculate_purchase, parse_amount
 from ..domain.pricing import fetch_price
 from ..domain.sips import list_sips
@@ -196,10 +197,15 @@ def draft_reply(
                 else f"The demo gold buy rate is ₹{price.price_inr_per_gram:.2f}/g, observed {price.observed_at.isoformat()}{qualifier}."
             )
         else:
+            observed = price.observed_at.astimezone(IST).strftime("%d %b, %H:%M IST")
             reply = (
-                f"₹{amount:.2f} ka approx {breakdown.grams:.4f} g milega: gold ₹{breakdown.gold_value_inr:.2f} + GST ₹{breakdown.gst_inr:.2f}. Rate ₹{price.price_inr_per_gram:.2f}/g, observed {price.observed_at.isoformat()}{qualifier}."
+                f"₹{amount:.2f} mein {breakdown.grams:.4f} g gold milega. Isme "
+                f"₹{breakdown.gold_value_inr:.2f} ka gold aur ₹{breakdown.gst_inr:.2f} GST hai. "
+                f"Demo rate ({observed}) ₹{price.price_inr_per_gram:.2f}/g hai{qualifier}."
                 if hinglish
-                else f"At ₹{price.price_inr_per_gram:.2f}/g, ₹{amount:.2f} buys about {breakdown.grams:.4f} g: ₹{breakdown.gold_value_inr:.2f} gold value plus ₹{breakdown.gst_inr:.2f} GST. Rate observed {price.observed_at.isoformat()}{qualifier}."
+                else f"Your ₹{amount:.2f} would get you {breakdown.grams:.4f} g. That’s "
+                f"₹{breakdown.gold_value_inr:.2f} in gold plus ₹{breakdown.gst_inr:.2f} GST "
+                f"at the demo rate of ₹{price.price_inr_per_gram:.2f}/g ({observed}){qualifier}."
             )
         return DraftTurn(
             reply,
@@ -348,9 +354,9 @@ def draft_reply(
 
     if decision.intent == Intent.CLARIFY and decision.note == "nevermind":
         return DraftTurn(
-            "Koi baat nahi, kuch bhi nahi khareeda gaya. Dikhaya gaya quote apne aap expire ho jayega."
+            "Theek hai, yahin chhod dete hain."
             if hinglish
-            else "No problem, nothing has been bought. Any quote you saw will simply expire on its own.",
+            else "Of course. We can leave it there.",
             decision.intent,
             decision.language,
             "clarification",
