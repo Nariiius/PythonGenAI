@@ -133,6 +133,33 @@ def test_semantic_search_filters_owner_and_embedding_version(services):
     assert outdated == []
 
 
+def test_public_only_search_does_not_expose_private_document_chunks(services):
+    caller = _caller(services)
+    _upload(services, caller, "private-only", "violet comet private notes")
+    vector = services.embedder.encode(["violet comet private notes"])[0]
+    conn = services.connect()
+    try:
+        lexical = lexical_candidates(
+            conn,
+            "violet comet",
+            owner_user_id=caller.user_id,
+            now_iso=utc_now_iso(services.clock.now()),
+            include_private=False,
+        )
+        semantic = semantic_candidates(
+            conn,
+            vector,
+            owner_user_id=caller.user_id,
+            now_iso=utc_now_iso(services.clock.now()),
+            embedding_version=services.embedder.version,
+            dimension=services.embedder.dimension,
+            include_private=False,
+        )
+    finally:
+        conn.close()
+    assert lexical == semantic == []
+
+
 def test_hybrid_rank_rewards_both_matches_and_uses_stable_ties():
     lexical_hit = ChunkHit(1, "public-a", None, "Fees", "annual fees", "/a", "2026-11-27", "v1")
     semantic_hit = ChunkHit(
