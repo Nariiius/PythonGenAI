@@ -19,42 +19,6 @@ class FakeModels:
         return self.response
 
 
-def test_generator_sends_only_the_current_turn_and_approved_reply():
-    models = FakeModels(
-        SimpleNamespace(
-            text="Gold prices can move both ways. Digital gold is not SEBI-regulated.",
-            model_version="gemini-test",
-            usage_metadata=SimpleNamespace(prompt_token_count=23, candidates_token_count=12),
-        )
-    )
-    generator = GeminiFlashTextGenerator(
-        api_key="test-secret",
-        model="gemini-test",
-        timeout_seconds=3.5,
-        max_output_tokens=64,
-        client=SimpleNamespace(models=models),
-    )
-
-    result = generator.generate(
-        message="Is gold safe?",
-        approved_reply="Gold prices can move both ways. Digital gold is not SEBI-regulated.",
-        intent="gold_qa",
-        language="en",
-    )
-
-    sent = json.loads(models.call["contents"])
-    assert set(sent) == {"message", "approved_reply", "intent", "language"}
-    assert sent["message"] == "Is gold safe?"
-    assert "test-secret" not in models.call["contents"]
-    assert models.call["model"] == "gemini-test"
-    assert models.call["config"]["max_output_tokens"] == 64
-    assert "tools" not in models.call["config"]
-    assert result.text.startswith("Gold prices")
-    assert result.model_version == "gemini-test"
-    assert result.input_tokens == 23
-    assert result.output_tokens == 12
-
-
 def test_generator_rejects_empty_provider_output():
     models = FakeModels(SimpleNamespace(text="  ", model_version=None, usage_metadata=None))
     generator = GeminiFlashTextGenerator(
@@ -65,7 +29,31 @@ def test_generator_rejects_empty_provider_output():
         client=SimpleNamespace(models=models),
     )
     with pytest.raises(GeminiGenerationError):
-        generator.generate(message="hi", approved_reply="Hello.", intent="gold_qa", language="en")
+        generator.rephrase(message="hi", approved_reply="Hello.", language="en")
+
+
+def test_generator_reports_usage_and_the_model_that_answered():
+    models = FakeModels(
+        SimpleNamespace(
+            text="Gold prices move both ways.",
+            model_version="gemini-test-001",
+            usage_metadata=SimpleNamespace(prompt_token_count=23, candidates_token_count=12),
+        )
+    )
+    generator = GeminiFlashTextGenerator(
+        api_key="secret",
+        model="gemini-test",
+        timeout_seconds=2,
+        max_output_tokens=64,
+        client=SimpleNamespace(models=models),
+    )
+    result = generator.answer(message="hi", language="en", facts=[], previous_reply=None)
+    assert (result.model_version, result.input_tokens, result.output_tokens) == (
+        "gemini-test-001",
+        23,
+        12,
+    )
+    assert models.call["config"]["max_output_tokens"] == 64
 
 
 def test_gemini_api_key_is_secret_and_model_is_configurable():
