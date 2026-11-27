@@ -89,3 +89,16 @@ def test_open_mode_keeps_buyers_isolated_and_the_flow_working(open_client):
         json={"proposal_id": quote["proposal"]["proposal_id"]},
     )
     assert other.status_code in {403, 404}
+
+
+@pytest.mark.parametrize(("open_access", "mode"), [(True, "open_demo"), (False, "token")])
+def test_startup_log_states_the_access_mode(tmp_path, open_access, mode):
+    import json
+
+    with build_client(tmp_path, open_access=open_access):
+        pass
+    events = [
+        json.loads(line) for line in (tmp_path / "logs" / "app.jsonl").read_text().splitlines()
+    ]
+    started = [event for event in events if event["event_type"] == "app_started"]
+    assert [event["access_mode"] for event in started] == [mode]

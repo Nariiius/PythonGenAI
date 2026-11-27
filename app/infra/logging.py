@@ -51,6 +51,7 @@ ALLOWED_FIELDS = frozenset(
         "source_ids",
         "token_usage",
         "security_event",
+        "access_mode",
         "actor_user_id",
         "operation",
         "scheduled_date",

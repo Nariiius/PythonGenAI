@@ -45,6 +45,7 @@ def create_app(
             schema_version=resolved.schema_version,
             release_version=resolved.release_version,
             source_version=resolved.source_version,
+            access_mode="open_demo" if resolved.open_demo_access else "token",
         )
 
         async def export_pending() -> None:
