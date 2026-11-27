@@ -156,3 +156,28 @@ def test_sip_chat_preserves_invalid_precision_for_domain_validation(client, buye
     assert direct.status_code == 422
     assert direct.json()["error"]["code"] == "amount_precision"
     assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0
+
+
+def test_pause_chat_returns_only_distinguishable_active_choices(client, buyer_a):
+    def ask(index):
+        headers = {**buyer_a, "Idempotency-Key": f"pause-choice-{index}"}
+        return client.post("/chat", headers=headers, json={"message": "Pause my SIP"}).json()
+
+    empty = ask(0)
+    assert empty["actions"] == []
+    assert "no active SIPs" in empty["reply"]
+    choices = {}
+    for index, (total, frequency) in enumerate([("30", "daily"), ("40", "weekly")], start=1):
+        preview = client.post(
+            "/sips/preview", headers=buyer_a, json={"total_inr": total, "frequency": frequency}
+        ).json()
+        plan = client.post(
+            "/sips", headers=buyer_a, json={"proposal_id": preview["proposal_id"]}
+        ).json()
+        choices[plan["sip_id"]] = (total, frequency)
+        answer = ask(index)
+        assert len(answer["actions"]) == index
+        assert {action["sip_id"] for action in answer["actions"]} == choices.keys()
+        for action in answer["actions"]:
+            budget, cadence = choices[action["sip_id"]]
+            assert f"₹{budget}.00 {cadence}" in action["label"]

@@ -6,6 +6,7 @@ from datetime import date
 
 from ..domain.money import calculate_purchase, parse_amount
 from ..domain.pricing import fetch_price
+from ..domain.sips import list_sips
 from ..domain.types import (
     Action,
     Caller,
@@ -207,26 +208,43 @@ def draft_reply(services, caller: Caller, decision: RouteDecision, text: str) ->
         )
 
     if decision.intent == Intent.SIP_PAUSE:
-        conn = services.connect()
-        try:
-            rows = conn.execute(
-                "SELECT sip_id,version FROM sips WHERE owner_user_id=? AND status='active' ORDER BY created_at DESC,sip_id",
-                (caller.user_id,),
-            ).fetchall()
-        finally:
-            conn.close()
+        plans = list_sips(services, caller, status="active", limit=10, offset=0)
+        if not plans.items:
+            return DraftTurn(
+                "Aapka koi active SIP nahi hai." if hinglish else "You have no active SIPs.",
+                decision.intent,
+                decision.language,
+                "answered",
+            )
+        multiple = len(plans.items) > 1
+        if multiple:
+            reply = (
+                "Jo active SIP pause karna hai, woh chunein."
+                if hinglish else "Choose the active SIP you want to pause."
+            )
+            if plans.has_more:
+                reply += (
+                    " Baaki plans SIP list mein hain." if hinglish
+                    else " Open your SIP list to see more plans."
+                )
+        else:
+            reply = (
+                "Apne active SIP ki details dekh kar pause confirm karein."
+                if hinglish else "Review the details and confirm the pause for your active SIP."
+            )
         return DraftTurn(
-            "Open your SIP list and choose which active SIP to pause."
-            if len(rows) != 1
-            else "Your active SIP is ready to pause. Review the action and confirm it.",
+            reply,
             decision.intent,
             decision.language,
-            "clarification" if len(rows) != 1 else "action_pending",
+            "clarification" if multiple else "action_pending",
             actions=tuple(
                 Action(
-                    "pause_sip", "Pause SIP", sip_id=row["sip_id"], expected_version=row["version"]
+                    "pause_sip",
+                    f"Pause ₹{plan.total_inr:.2f} {plan.frequency.value} · {plan.sip_id[-8:]}",
+                    sip_id=plan.sip_id,
+                    expected_version=plan.version,
                 )
-                for row in rows[:1]
+                for plan in plans.items
             ),
         )
 
