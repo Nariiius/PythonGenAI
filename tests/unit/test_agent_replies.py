@@ -37,6 +37,14 @@ def test_gold_fd_comparison_uses_rbi_and_sebi_facts(services):
     }
 
 
+def test_other_gold_comparisons_stay_deterministic_without_inventing_terms(services):
+    message = "Compare gold with mutual funds"
+    draft = draft_reply(services, _caller(services), route_message(message), message)
+    assert "Without current terms" in draft.reply
+    assert "can't compare expected returns" in draft.reply
+    assert "rbi-term-deposits" not in {citation.source_id for citation in draft.citations}
+
+
 def test_outage_quote_does_not_fabricate_price(services):
     from app.infra.db import write_tx
 

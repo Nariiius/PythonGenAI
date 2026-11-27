@@ -82,17 +82,27 @@ def draft_reply(services, caller: Caller, decision: RouteDecision, text: str) ->
         )
 
     if decision.comparison:
-        reply = (
-            "Gold ki value market ke saath badalti hai; digital-gold purchase mein GST aur buy/sell spread hota hai. FD ka interest aur tenure bank/product ke terms par depend karta hai; jaldi nikaalne par payout badal sakta hai ya penalty lag sakti hai. Kaunsa fit hai, yeh aapke time horizon, liquidity needs aur risk tolerance par depend karta hai. Digital gold SEBI-regulated nahi hai; yeh personalized investment advice nahi hai."
-            if hinglish
-            else "Gold's value moves with the market; a digital-gold purchase includes GST and a buy/sell spread. An FD's interest and term depend on the bank and product; early withdrawal can change the payout or carry a penalty. Which fits depends on your time horizon, liquidity needs and risk tolerance. Digital gold is not SEBI-regulated, and this isn't personalized investment advice."
-        )
+        is_fd = " fd" in f" {text.casefold()}" or "fixed deposit" in text.casefold()
+        if is_fd:
+            reply = (
+                "Gold ki value market ke saath badalti hai; digital-gold purchase mein GST aur buy/sell spread hota hai. FD ka interest aur tenure bank/product ke terms par depend karta hai; jaldi nikaalne par payout badal sakta hai ya penalty lag sakti hai. Kaunsa fit hai, yeh aapke time horizon, liquidity needs aur risk tolerance par depend karta hai. Digital gold SEBI-regulated nahi hai; yeh personalized investment advice nahi hai."
+                if hinglish
+                else "Gold's value moves with the market; a digital-gold purchase includes GST and a buy/sell spread. An FD's interest and term depend on the bank and product; early withdrawal can change the payout or carry a penalty. Which fits depends on your time horizon, liquidity needs and risk tolerance. Digital gold is not SEBI-regulated, and this isn't personalized investment advice."
+            )
+            citations = (SEBI_SOURCE, CHECKOUT_SOURCE, RBI_TERM_DEPOSIT_SOURCE)
+        else:
+            reply = (
+                "Gold ki value market ke saath badalti hai; digital-gold purchase mein GST aur buy/sell spread hota hai. Doosre product ke current terms ke bina expected returns compare nahi karunga. Fees, liquidity, risk aur time horizon compare karein. Digital gold SEBI-regulated nahi hai; yeh personalized investment advice nahi hai."
+                if hinglish
+                else "Gold's value moves with the market; a digital-gold purchase includes GST and a buy/sell spread. Without current terms for the other product, I can't compare expected returns. Compare fees, liquidity, risk and time horizon. Digital gold is not SEBI-regulated, and this isn't personalized investment advice."
+            )
+            citations = (SEBI_SOURCE, CHECKOUT_SOURCE)
         return DraftTurn(
             reply,
             Intent.GOLD_QA,
             decision.language,
             "answered",
-            citations=(SEBI_SOURCE, CHECKOUT_SOURCE, RBI_TERM_DEPOSIT_SOURCE),
+            citations=citations,
         )
 
     if decision.intent == Intent.PRICE_QUOTE:

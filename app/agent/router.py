@@ -60,11 +60,11 @@ def route_message(text: str) -> RouteDecision:
         return RouteDecision(Intent.BUY_INTENT, language, amount)
     if "invest" in normalized and amount is not None:
         return RouteDecision(Intent.CLARIFY, language, amount)
-    if (
-        "gold" in normalized
-        and (" fd" in f" {normalized}" or "fixed deposit" in normalized)
-        and any(term in normalized for term in (" or ", " versus ", " vs ", "compare"))
-    ):
+    comparison_cue = any(
+        term in normalized
+        for term in (" or ", " versus ", " vs ", "compare", "compared with", "compared to")
+    )
+    if comparison_cue and any(term in normalized for term in ("gold", "sona")):
         return RouteDecision(Intent.GOLD_QA, language, comparison=True)
     if normalized.strip() in {"gold", "sona"}:
         return RouteDecision(Intent.CLARIFY, language)
