@@ -201,7 +201,7 @@ def draft_reply(services, caller: Caller, decision: RouteDecision, text: str) ->
             "proposal_pending",
             actions=(Action("confirm_sip", "Review SIP schedule"),),
             metadata={
-                "amount": format(decision.amount, ".2f"),
+                "amount": format(decision.amount, "f"),
                 "frequency": decision.frequency.value,
             },
         )

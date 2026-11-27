@@ -143,3 +143,16 @@ def test_chat_sip_start_terms_at_ist_day_boundary(client, buyer_a, services, suf
     else:
         assert result["proposal"]["requested_start_date"] == requested
         assert result["proposal"]["start_date"] == effective
+
+
+@pytest.mark.parametrize("raw", ["9.999", "10.005"])
+def test_sip_chat_preserves_invalid_precision_for_domain_validation(client, buyer_a, db, raw):
+    chat = client.post("/chat", headers=buyer_a, json={"message": f"SIP of Rs {raw} daily"})
+    assert chat.json()["reason_code"] == "amount_precision"
+    assert chat.json()["actions"] == []
+    direct = client.post(
+        "/sips/preview", headers=buyer_a, json={"total_inr": raw, "frequency": "daily"}
+    )
+    assert direct.status_code == 422
+    assert direct.json()["error"]["code"] == "amount_precision"
+    assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0
