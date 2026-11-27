@@ -192,3 +192,26 @@ def test_running_app_exports_one_logical_receipt_without_manual_flush(client, bu
         )
     drain_outbox(services)
     assert purchase_events() == initial
+
+
+def test_chat_and_document_trace_use_only_outbox_events(client, buyer_a, services):
+    from app.infra.audit import drain_outbox
+
+    chat = client.post("/chat", headers=buyer_a, json={"message": "Book a cab"}).json()
+    document = client.post(
+        "/documents",
+        headers=buyer_a,
+        json={"title": "Synthetic", "text": "Known synthetic content", "synthetic": True},
+    ).json()
+    assert (
+        client.delete(f"/documents/{document['document_id']}", headers=buyer_a).status_code == 200
+    )
+    drain_outbox(services)
+    user = client.get("/me", headers=buyer_a).json()["user_id"]
+    rows = [event.data for event in load_events(services.settings.log_path, user)]
+    for kind in ("chat_routed", "document_uploaded", "document_deleted"):
+        events = [event for event in rows if event["event_type"] == kind]
+        assert len(events) == 1 and events[0]["event_id"]
+        if kind == "chat_routed":
+            assert events[0]["turn_id"] == chat["turn_id"]
+            assert events[0]["message_preview"] == "off_topic chars=10"

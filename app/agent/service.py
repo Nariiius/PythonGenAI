@@ -533,8 +533,12 @@ def chat_turn(
                 "intent": draft.intent.value,
                 "language": draft.language.value,
                 "model_mode": model_mode,
-                "message_safe": _safe_message(draft.intent.value, message),
+                "message_preview": _safe_message(draft.intent.value, message),
                 "proposal_id": draft.proposal_id,
+                "security_event": decision.security_event,
+                "status": draft.outcome,
+                "error_code": draft.reason_code,
+                "idempotency_key": intent.key_digest,
             },
         )
         fallback_expiry = now + timedelta(seconds=60)
@@ -549,17 +553,4 @@ def chat_turn(
             expires_at=None if intent.explicit else fallback_expiry,
             retryable=draft.outcome == "unavailable",
         )
-    services.logger.emit(
-        "chat_routed",
-        request_id=request_id,
-        user_id=caller.user_id,
-        conversation_id=active_conversation_id,
-        turn_id=turn_id,
-        intent=draft.intent.value,
-        language=draft.language.value,
-        model_mode=model_mode,
-        message_preview=_safe_message(draft.intent.value, message),
-        proposal_id=draft.proposal_id,
-        security_event=decision.security_event,
-    )
     return payload, False

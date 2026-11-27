@@ -263,13 +263,6 @@ def upload_document(
                 "document_upload_failed", "Document could not be safely stored.", status=503
             ) from exc
 
-    services.logger.emit(
-        "document_uploaded",
-        request_id=request_id,
-        user_id=caller.user_id,
-        document_id=document_id,
-        status="active",
-    )
     return {**payload, "idempotent_replay": False}, False
 
 
@@ -445,11 +438,4 @@ def delete_document(
                         intent.key_digest,
                     ),
                 )
-    services.logger.emit(
-        "document_deleted",
-        request_id=request_id,
-        user_id=caller.user_id,
-        document_id=document_id,
-        status="cleanup_pending" if payload["cleanup_pending"] else "deleted",
-    )
     return {**payload, "idempotent_replay": False}, False
