@@ -47,12 +47,20 @@ def _safe_message(intent: str, text: str) -> str:
     return f"{intent} chars={len(text)}"
 
 
+_KEEP_VERBATIM = {"confirmation_requires_button", "multiple_requests"}
+
+
 def _model_task(decision, draft: DraftTurn) -> str | None:
     """Which model job, if any, may word this reply. Actions and private data never qualify."""
-    if decision.document_query or draft.actions:
+    if decision.document_query or draft.actions or draft.reason_code in _KEEP_VERBATIM:
         return None
     if draft.intent == Intent.GOLD_QA and draft.outcome == "answered":
         return "answer"
+    if draft.intent in {Intent.CLARIFY, Intent.OFF_TOPIC} and draft.outcome in {
+        "clarification",
+        "declined",
+    }:
+        return "rephrase"
     return None
 
 

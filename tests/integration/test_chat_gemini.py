@@ -67,6 +67,25 @@ def test_quotes_proposals_refusals_and_actions_never_reach_the_model(client, buy
     assert generator.answers == [] and generator.rephrases == []
 
 
+def test_clarification_and_decline_wording_can_be_rephrased(client, buyer_a, services):
+    generator = FakeGenerator(
+        rephrase="Happy to help with gold! Want an overview, a one-time purchase quote, or a SIP plan?"
+    )
+    services.text_generator = generator
+    result = chat(client, buyer_a, "gold")
+    assert result["model_mode"] == "model_assisted"
+    assert result["reply"].startswith("Happy to help with gold!")
+    assert result["actions"] == [] and result["outcome"] == "clarification"
+
+
+def test_rephrase_that_claims_an_action_or_changes_figures_is_dropped(client, buyer_a, services):
+    generator = FakeGenerator(rephrase="Great, your gold has been purchased and recorded for you.")
+    services.text_generator = generator
+    result = chat(client, buyer_a, "gold")
+    assert result["model_mode"] == "offline_fallback"
+    assert "one-time purchase quote" in result["reply"]
+
+
 def test_invalid_model_answer_uses_the_local_reply_and_is_not_logged(client, buyer_a, services):
     services.text_generator = FakeGenerator("Gold returns are guaranteed and always go up.")
     result = chat(client, buyer_a, "Is gold a good investment?")
