@@ -265,3 +265,48 @@ def test_chat_enforces_configured_length_and_retry_after(client, buyer_a, servic
     delay = limited.json()["error"]["details"]["retry_after_seconds"]
     assert int(limited.headers["Retry-After"]) == delay > 0
     assert db.execute("SELECT COUNT(*) FROM turns").fetchone()[0] == 1
+
+
+def test_chat_uses_only_current_owned_context_to_complete_investment_choices(
+    client, buyer_a, buyer_b, db
+):
+    def chat(message, conversation=None, headers=buyer_a):
+        return client.post(
+            "/chat", headers=headers, json={"message": message, "conversation_id": conversation}
+        )
+
+    first = chat("I want to invest 750").json()
+    owner_conversation = first["conversation_id"]
+    assert first["follow_up"]["amount_inr"] == "750.00"
+    assert chat("One-time purchase", owner_conversation, buyer_b).status_code == 404
+    assert chat("One-time purchase", headers=buyer_b).json()["actions"] == []
+    choice = chat("One-time purchase", owner_conversation).json()
+    assert choice["proposal"]["breakdown"]["total_inr"] == "750.00"
+    assert choice["actions"][0]["kind"] == "confirm_purchase"
+
+    second = chat("I want to invest 500", owner_conversation).json()
+    assert second["intent"] == "clarify"
+    assert chat("SIP", owner_conversation).json()["outcome"] == "clarification"
+    completed = chat("daily", owner_conversation).json()
+    assert completed["proposal"]["total_inr"] == "500.00"
+    assert completed["proposal"]["frequency"] == "daily"
+    assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
+
+
+def test_chat_applies_owned_saved_language_and_detail_preferences(client, buyer_a, buyer_b):
+    for key, value in [("reply_language", "hinglish"), ("detail_level", "brief")]:
+        response = client.post(
+            "/memory", headers=buyer_a, json={"key": key, "value": value, "consent": True}
+        )
+        assert response.status_code == 200
+    first = client.post("/chat", headers=buyer_a, json={"message": "gold"}).json()
+    assert first["language"] == "hinglish"
+    assert "chahiye" in first["reply"]
+    other = client.post("/chat", headers=buyer_b, json={"message": "gold"}).json()
+    assert other["language"] == "en"
+    brief = client.post("/chat", headers=buyer_a, json={"message": "Gold prices"}).json()
+    assert "Yeh personalized advice nahi hai." in brief["reply"]
+    assert client.delete("/memory/reply_language", headers=buyer_a).status_code == 200
+    fresh_headers = {**buyer_a, "Idempotency-Key": "after-language-erasure"}
+    after = client.post("/chat", headers=fresh_headers, json={"message": "gold"}).json()
+    assert after["language"] == "en"

@@ -49,7 +49,13 @@ RBI_TERM_DEPOSIT_SOURCE = Citation(
 
 
 def draft_reply(
-    services, caller: Caller, decision: RouteDecision, text: str, *, request_id: str = "internal"
+    services,
+    caller: Caller,
+    decision: RouteDecision,
+    text: str,
+    *,
+    request_id: str = "internal",
+    brief: bool = False,
 ) -> DraftTurn:
     hinglish = decision.language == Language.HINGLISH
     if decision.intent == Intent.ABUSE:
@@ -224,17 +230,20 @@ def draft_reply(
         if multiple:
             reply = (
                 "Jo active SIP pause karna hai, woh chunein."
-                if hinglish else "Choose the active SIP you want to pause."
+                if hinglish
+                else "Choose the active SIP you want to pause."
             )
             if plans.has_more:
                 reply += (
-                    " Baaki plans SIP list mein hain." if hinglish
+                    " Baaki plans SIP list mein hain."
+                    if hinglish
                     else " Open your SIP list to see more plans."
                 )
         else:
             reply = (
                 "Apne active SIP ki details dekh kar pause confirm karein."
-                if hinglish else "Review the details and confirm the pause for your active SIP."
+                if hinglish
+                else "Review the details and confirm the pause for your active SIP."
             )
         return DraftTurn(
             reply,
@@ -267,6 +276,12 @@ def draft_reply(
         if hinglish
         else "Gold prices can move both ways, and GST plus the buy/sell spread add cost. Returns aren’t guaranteed. Digital gold is not SEBI-regulated, and this isn’t personalized investment advice."
     )
+    if brief:
+        reply = (
+            "Gold ka price badal sakta hai aur GST plus spread lagta hai. Digital gold SEBI-regulated nahi hai. Yeh personalized advice nahi hai."
+            if hinglish
+            else "Gold prices can fall, and GST and the spread add cost. Digital gold is not SEBI-regulated. This is not personalized advice."
+        )
     return DraftTurn(
         reply,
         Intent.GOLD_QA,

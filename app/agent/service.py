@@ -24,6 +24,13 @@ from ..domain.types import Caller, DomainError, DraftTurn, Intent, SipRequest, T
 from ..infra.budgets import take_budget
 from ..infra.db import read_tx, write_tx
 from ..services import AppServices
+from .context import (
+    next_choice,
+    read_last_choice,
+    read_preferences,
+    resolve_choice,
+    resolve_language,
+)
 from .gemini import validate_generated_reply
 from .replies import draft_reply
 from .retrieval import retrieve
@@ -374,12 +381,24 @@ def chat_turn(
         stored = _chat_replay(conn, intent, now)
         if stored:
             return apply_replay(stored.payload), True
+        preferences = read_preferences(conn, caller.user_id, now)
+        previous_id, previous = read_last_choice(conn, caller.user_id, active_conversation_id, now)
     conversation_intent = replace(
         intent, scope_kind="conversation", scope_id=active_conversation_id
     )
 
-    decision = route_message(message)
-    draft = draft_reply(services, caller, decision, message, request_id=request_id)
+    initial = resolve_language(route_message(message), message, preferences)
+    decision = resolve_choice(initial, message, previous)
+    continued = decision != initial
+    draft = draft_reply(
+        services,
+        caller,
+        decision,
+        message,
+        request_id=request_id,
+        brief=preferences.get("detail_level") == "brief",
+    )
+    follow_up = next_choice(services.settings, decision, continued=continued)
     private_document_ids: tuple[str, ...] = ()
     if decision.document_query:
         draft, private_document_ids = _answer_document_query(
@@ -412,6 +431,14 @@ def chat_turn(
         replay = _chat_replay(conn, intent, now)
         if replay:
             return apply_replay(replay.payload), True
+        if continued:
+            latest_id, _ = read_last_choice(conn, caller.user_id, active_conversation_id, now)
+            if latest_id != previous_id:
+                raise DomainError(
+                    "chat_context_changed",
+                    "The conversation changed. Repeat your selection or enter the full request.",
+                    status=409,
+                )
         proposal = None
         try:
             if purchase_terms:
@@ -451,6 +478,8 @@ def chat_turn(
             metadata=draft.metadata,
         )
         payload = {**turn_dict(turn), "idempotent_replay": False}
+        if follow_up:
+            payload["follow_up"] = follow_up
         expiry = now + timedelta(hours=services.settings.conversation_ttl_hours)
         conn.execute(
             "INSERT INTO turns(turn_id,conversation_id,owner_user_id,message_safe,intent,language,model_mode,created_at,response_json) VALUES (?,?,?,?,?,?,?,?,?)",
