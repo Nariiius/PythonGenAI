@@ -383,7 +383,7 @@ def chat_turn(
     )
 
     decision = route_message(message)
-    draft = draft_reply(services, caller, decision, message)
+    draft = draft_reply(services, caller, decision, message, request_id=request_id)
     private_document_ids: tuple[str, ...] = ()
     if decision.document_query:
         draft, private_document_ids = _answer_document_query(

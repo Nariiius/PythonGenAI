@@ -62,9 +62,30 @@ def fetch_price(
     *,
     purpose: Literal["info", "transaction"],
     request_id: str = "internal",
+    user_id: str | None = None,
 ) -> PriceSnapshot:
     now = services.clock.now()
     available = provider_available(services)
+    failure_reason = "price_provider_unconfigured" if available else "price_outage_simulated"
+
+    def report(snapshot: PriceSnapshot) -> PriceSnapshot:
+        rate = snapshot.price_inr_per_gram
+        observed = snapshot.observed_at
+        services.logger.emit(
+            "price_selected" if snapshot.usable else "price_unavailable",
+            request_id=request_id,
+            user_id=user_id,
+            status=snapshot.status,
+            price_source=snapshot.price_source,
+            price_inr_per_gram=format(rate, ".2f") if rate is not None else None,
+            price_stale=snapshot.price_stale,
+            price_observed_at=utc_now_iso(observed) if observed is not None else None,
+            price_age_seconds=int((now - observed).total_seconds()) if observed is not None else None,
+            error_code=None if snapshot.usable else "price_unavailable",
+            reason_code=None if snapshot.price_source == "configured" else failure_reason,
+        )
+        return snapshot
+
     if available and services.price_provider is not None:
         try:
             raw = services.price_provider.get_buy_rate(services.settings.price_timeout_seconds)
@@ -77,81 +98,38 @@ def fetch_price(
                 price_source="configured",
                 price_stale=False,
             )
-            services.logger.emit(
-                "price_selected",
-                request_id=request_id,
-                user_id=None,
-                price_source=snapshot.price_source,
-                price_inr_per_gram=format(rate, ".2f"),
-                price_stale=False,
-            )
-            return snapshot
-        except (PriceUnavailable, DomainError):
-            available = False
+            return report(snapshot)
+        except DomainError as exc:
+            failure_reason = exc.code
 
+    now = services.clock.now()
     cached = _read_cache(services)
     if cached is not None:
         rate, observed_at = cached
         age = (now - observed_at).total_seconds()
-        if age < 0:
-            cached = None
-        elif age < services.settings.price_ttl_seconds:
-            snapshot = PriceSnapshot(
-                status="available",
-                price_inr_per_gram=rate,
-                observed_at=observed_at,
-                price_source="cache_within_lock",
-                price_stale=False,
+        fresh = 0 <= age < services.settings.price_ttl_seconds
+        if fresh or (age >= 0 and purpose == "info"):
+            return report(
+                PriceSnapshot(
+                    status="available",
+                    price_inr_per_gram=rate,
+                    observed_at=observed_at,
+                    price_source="cache_within_lock" if fresh else "cache_stale",
+                    price_stale=not fresh,
+                )
             )
-            services.logger.emit(
-                "price_selected",
-                request_id=request_id,
-                user_id=None,
-                price_source=snapshot.price_source,
-                price_inr_per_gram=format(rate, ".2f"),
-                price_stale=False,
-            )
-            return snapshot
-        elif purpose == "info":
-            snapshot = PriceSnapshot(
-                status="available",
-                price_inr_per_gram=rate,
-                observed_at=observed_at,
-                price_source="cache_stale",
-                price_stale=True,
-            )
-            services.logger.emit(
-                "price_selected",
-                request_id=request_id,
-                user_id=None,
-                price_source=snapshot.price_source,
-                price_inr_per_gram=format(rate, ".2f"),
-                price_stale=True,
-            )
-            return snapshot
 
-    if purpose == "info":
-        services.logger.emit(
-            "price_unavailable",
-            request_id=request_id,
-            user_id=None,
-            status="unavailable",
-            error_code="price_unavailable",
-        )
-        return PriceSnapshot(
+    snapshot = report(
+        PriceSnapshot(
             status="unavailable",
             price_inr_per_gram=None,
             observed_at=None,
             price_source="unavailable",
             price_stale=True,
         )
-    services.logger.emit(
-        "price_unavailable",
-        request_id=request_id,
-        user_id=None,
-        status="blocked",
-        error_code="price_unavailable",
     )
+    if purpose == "info":
+        return snapshot
     raise PriceUnavailable()
 
 

@@ -48,7 +48,9 @@ RBI_TERM_DEPOSIT_SOURCE = Citation(
 )
 
 
-def draft_reply(services, caller: Caller, decision: RouteDecision, text: str) -> DraftTurn:
+def draft_reply(
+    services, caller: Caller, decision: RouteDecision, text: str, *, request_id: str = "internal"
+) -> DraftTurn:
     hinglish = decision.language == Language.HINGLISH
     if decision.intent == Intent.ABUSE:
         reply = (
@@ -113,7 +115,9 @@ def draft_reply(services, caller: Caller, decision: RouteDecision, text: str) ->
                 minimum=services.settings.min_purchase_inr,
                 maximum=services.settings.max_purchase_inr,
             )
-            price = fetch_price(services, purpose="info")
+            price = fetch_price(
+                services, purpose="info", request_id=request_id, user_id=caller.user_id
+            )
             if not price.usable:
                 return DraftTurn(
                     "Abhi live price available nahi hai; cache bhi nahi hai, so main grams guess nahi karunga."

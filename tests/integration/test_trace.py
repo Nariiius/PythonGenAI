@@ -74,3 +74,36 @@ def test_load_events_rejects_naive_timestamp(tmp_path):
     warnings = []
     assert load_events(path, "A", warn=warnings.append) == []
     assert warnings
+
+
+def test_quote_trace_matches_caller_request_and_outage(client, buyer_a, buyer_b, services):
+    from datetime import UTC, datetime
+
+    from app.domain.clock import FixedClock
+
+    services.clock = FixedClock(datetime(2027, 2, 1, 14, 0, tzinfo=UTC))
+    body = {"message": "How much gold can I buy for 500 rupees?"}
+    services.settings.simulate_price_outage = True
+    no_price = client.post("/chat", headers=buyer_b, json=body)
+    services.settings.simulate_price_outage = False
+    fresh = client.post("/chat", headers=buyer_a, json=body)
+    services.clock.advance(seconds=301)
+    services.settings.simulate_price_outage = True
+    stale = client.post("/chat", headers=buyer_b, json=body)
+
+    for headers, expected in (
+        (buyer_a, [(fresh, "configured", False)]),
+        (buyer_b, [(no_price, "unavailable", True), (stale, "cache_stale", True)]),
+    ):
+        owner = client.get("/me", headers=headers).json()["user_id"]
+        trace = load_events(services.settings.log_path, owner)
+        events = [item.data for item in trace if item.data["event_type"].startswith("price_")]
+        assert len(events) == len(expected)
+        for event, (response, source, is_stale) in zip(events, expected, strict=True):
+            assert event["request_id"] == response.headers["x-request-id"]
+            assert event["price_source"] == source
+            assert event["price_stale"] is is_stale
+            if source == "unavailable":
+                assert event["error_code"] == "price_unavailable"
+            if source != "configured":
+                assert event["reason_code"] == "price_outage_simulated"
