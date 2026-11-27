@@ -66,3 +66,7 @@ class TicketResolutionRequest(StrictModel):
 class FeedbackRequest(StrictModel):
     turn_id: str = Field(min_length=1, max_length=64)
     rating: Literal["helpful", "unhelpful"]
+
+
+class WritePauseRequest(StrictModel):
+    paused: bool
