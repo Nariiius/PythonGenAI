@@ -67,7 +67,7 @@ def test_follow_up_the_router_cannot_place_continues_the_conversation(client, bu
     assert generator.interprets[0]["previous_reply"] is None
     chat(client, buyer_a, "Is gold a good investment right now?")
     generator.label = "gold_question"
-    follow = chat(client, buyer_a, "why is that?")
+    follow = chat(client, buyer_a, "what drives that?")
     assert follow["model_mode"] == "model_assisted" and follow["intent"] == "gold_qa"
     assert generator.interprets[-1]["previous_reply"].startswith(GROUNDED)
     assert generator.answers[-1]["previous_reply"].startswith(GROUNDED)

@@ -30,6 +30,7 @@ from ..services import AppServices
 from .answer_guard import validate_answer, validate_rephrase, with_disclosure
 from .context import (
     amend_decision,
+    follow_up_decision,
     latest_offer_id,
     next_choice,
     read_last_choice,
@@ -439,6 +440,8 @@ def chat_turn(
     )
 
     initial = resolve_language(route_message(message), message, preferences)
+    initial = amend_decision(initial, message, last_proposal)
+    initial = follow_up_decision(initial, message, last_reply)
     initial = interpret_message(
         services,
         caller,
@@ -448,7 +451,6 @@ def chat_turn(
         request_id=request_id,
         previous_reply=last_reply[0] if last_reply else None,
     )
-    initial = amend_decision(initial, message, last_proposal)
     decision = resolve_choice(initial, message, previous)
     continued = decision != initial
     draft = draft_reply(

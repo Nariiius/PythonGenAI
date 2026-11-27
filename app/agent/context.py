@@ -60,7 +60,7 @@ def read_last_reply(
 _AMEND = re.compile(
     r"^(?:(?:ok|okay|no|actually|sorry|wait|hmm|well|then)[, ]+)*(?:make (?:it|that|this)|"
     r"change (?:it |that |this |the amount )?to|update (?:it |that |the amount )?to|how about|"
-    r"what about|let'?s do|lets do|do|instead)\b"
+    r"what about|let'?s do|lets do|go ahead with|proceed with|do|instead)\b"
 )
 
 
@@ -99,6 +99,29 @@ def amend_decision(decision: RouteDecision, text: str, proposal: dict | None) ->
     if amount is None:
         return decision
     return replace(decision, intent=intent, amount=amount, frequency=frequency, note=None)
+
+
+_FOLLOW_UP = re.compile(
+    r"^(?:(?:ok(?:ay)?|and|but|so|hmm|well|then)[, ]+)*(?:why\b|how come|how so|explain|elaborate|"
+    r"tell me more|more (?:details|info)|what do you mean|simpl|in (?:hinglish|english|hindi)\b|"
+    r"briefly|short(?:er)? (?:answer|version)|in short|tl;?dr|give (?:me )?an example|for example)"
+)
+
+
+def follow_up_decision(
+    decision: RouteDecision, text: str, last_reply: tuple[str, str] | None
+) -> RouteDecision:
+    """Short follow-ups such as "why?" continue the last gold answer instead of being declined."""
+    if (
+        decision.intent == Intent.OFF_TOPIC
+        and decision.note is None
+        and decision.security_event is None
+        and last_reply is not None
+        and last_reply[1] != Intent.OFF_TOPIC.value
+        and _FOLLOW_UP.search(normalize_text(text))
+    ):
+        return replace(decision, intent=Intent.GOLD_QA)
+    return decision
 
 
 def resolve_language(

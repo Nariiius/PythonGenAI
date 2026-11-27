@@ -495,3 +495,21 @@ def test_proposal_replies_state_the_amount_the_buyer_asked_for(client, buyer_a):
     assert "₹333.33 of gold" in say("Buy gold worth 333.33 rupees")["reply"]
     assert "₹250.00 weekly" in say("start a weekly SIP of 250")["reply"]
     assert "₹1000.00 ka gold" in say("1000 ka gold le lo mere liye")["reply"]
+
+
+def test_follow_ups_continue_the_last_answer_without_a_model(client, buyer_a):
+    def say(message):
+        headers = {**buyer_a, "Idempotency-Key": __import__("uuid").uuid4().hex}
+        return client.post("/chat", headers=headers, json={"message": message}).json()
+
+    assert say("why?")["intent"] == "off_topic"  # nothing to follow up yet
+    say("Is gold a good investment?")
+    for message in ("why?", "ok explain that more simply", "in hinglish please", "tell me more"):
+        turn = say(message)
+        assert turn["intent"] == "gold_qa" and turn["outcome"] == "answered", message
+    assert say("in hinglish please")["language"] == "hinglish"
+    assert say("what's the weather today?")["intent"] == "off_topic"
+    quote = say("buy gold worth 1500 rupees")
+    again = say("ok go ahead with 2500")
+    assert again["proposal"]["breakdown"]["total_inr"] == "2500.00"
+    assert again["proposal"]["proposal_id"] != quote["proposal"]["proposal_id"]
