@@ -12,7 +12,7 @@ from ..domain.clock import utc_now_iso
 from ..domain.money import parse_amount
 from ..domain.types import DomainError, DraftTurn, Frequency, Intent, Language
 from .guardrails import normalize_text
-from .router import RouteDecision
+from .router import RouteDecision, is_sip_question
 from .slots import amount_slot, frequency_slot
 
 
@@ -109,10 +109,30 @@ _FOLLOW_UP = re.compile(
 )
 
 
+_PASS_ON_OFFER = re.compile(
+    r"(?:no|nah|nope|no thanks|not now|maybe later|nahi|rehne do)"
+    r"(?:[, .]+(?:thanks|thank you|i(?:'ll|’ll| will) (?:pass|stick (?:to|with) (?:a |the )?"
+    r"(?:one[- ]off|one[- ]time)(?: (?:quote|purchase))?)|just (?:browsing|looking)))*"
+    r"(?: for now)?[.! ]*"
+)
+
+
 def follow_up_decision(
-    decision: RouteDecision, text: str, last_reply: tuple[str, str] | None
+    decision: RouteDecision, text: str, last_reply: tuple[str, str] | None, previous: dict
 ) -> RouteDecision:
     """Short follow-ups such as "why?" continue the last gold answer instead of being declined."""
+    normalized = normalize_text(text)
+    if previous.get("kind") == "monthly_preview" and _PASS_ON_OFFER.fullmatch(normalized):
+        return replace(decision, intent=Intent.CLARIFY, note="nevermind")
+    if (
+        decision.intent == Intent.OFF_TOPIC
+        and not decision.note
+        and last_reply is not None
+        and last_reply[1] == Intent.SIP_INTENT.value
+        and is_sip_question(normalized)
+        and re.search(r"\b(?:stop|paus\w*|skip|miss|cancel|afford|break)\b", normalized)
+    ):
+        return replace(decision, intent=Intent.GOLD_QA, note="sip_question")
     if (
         decision.intent == Intent.OFF_TOPIC
         and decision.note is None

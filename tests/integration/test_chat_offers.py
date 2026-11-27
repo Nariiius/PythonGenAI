@@ -37,8 +37,8 @@ def test_quote_offers_the_same_budget_as_an_optional_monthly_preview(
 
 def test_passing_on_preview_ends_offer_and_next_quote_stays_a_quote(client, buyer_a, db):
     say(client, buyer_a, "How much gold for 500 rupees?")
-    decline = say(client, buyer_a, "No thanks")
-    assert decline["actions"] == [] and "sip" not in decline["reply"].lower()
+    decline = say(client, buyer_a, "Nah, I’ll stick to a one-off for now.")
+    assert decline["reply"] == "Of course. We can leave it there." and decline["actions"] == []
     assert say(client, buyer_a, "yes please")["actions"] == []
     next_quote = say(client, buyer_a, "How much gold for 200 rupees?")
     assert next_quote["quote"]["total_inr"] == "200.00" and "follow_up" not in next_quote
@@ -51,3 +51,12 @@ def test_browsing_and_outage_do_not_trigger_an_offer(client, buyer_a, services):
     services.settings.simulate_price_outage = True
     cached = say(client, buyer_a, "How much gold for 120 rupees?")
     assert "cached" in cached["reply"] and "follow_up" not in cached
+
+
+def test_hypothetical_break_after_preview_gets_an_explanation(client, buyer_a, db):
+    say(client, buyer_a, "How much gold for 500 rupees?")
+    say(client, buyer_a, "yes please")
+    reply = say(client, buyer_a, "What if I want to stop for a couple of months?")
+    assert reply["intent"] == "gold_qa" and "pause" in reply["reply"]
+    assert reply["actions"] == []
+    assert db.execute("SELECT COUNT(*) FROM sips").fetchone()[0] == 0

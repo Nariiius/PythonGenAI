@@ -442,7 +442,7 @@ def chat_turn(
 
     initial = resolve_language(route_message(message), message, preferences)
     initial = amend_decision(initial, message, last_proposal)
-    initial = follow_up_decision(initial, message, last_reply)
+    initial = follow_up_decision(initial, message, last_reply, previous)
     decision = resolve_choice(initial, message, previous)
     continued = decision != initial
     if not continued:

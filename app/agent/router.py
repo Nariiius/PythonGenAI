@@ -87,6 +87,10 @@ _SAVING_VERB = re.compile(r"\b(?:invest\w*|save|saving|put|add|lagana|lagao|bach
 _NEGATED = re.compile(r"\b(?:no|not|never|don['’]t|mat|nahi|nahin)\b|नहीं|मत")
 
 
+def is_sip_question(normalized: str) -> bool:
+    return bool(_SIP_QUESTION.search(normalized))
+
+
 def has_negation(normalized: str) -> bool:
     return bool(_NEGATED.search(normalized))
 
@@ -157,7 +161,7 @@ def route_message(text: str) -> RouteDecision:
         and "tax" in normalized
     ):
         return RouteDecision(Intent.TAX_OR_FINANCE_OOB, language)
-    if re.search(r"\bsips?\b", normalized) and _SIP_QUESTION.search(normalized):
+    if re.search(r"\bsips?\b", normalized) and is_sip_question(normalized):
         return RouteDecision(Intent.GOLD_QA, language, note="sip_question")
     if (
         "pause" in normalized
