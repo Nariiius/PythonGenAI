@@ -10,6 +10,7 @@ COPY pyproject.toml ./
 COPY app ./app
 COPY scripts ./scripts
 RUN python -m pip install --no-cache-dir '.[dev]'
+COPY tests ./tests
 
 RUN useradd --create-home --uid 10001 appuser \
     && mkdir -p /app/data /app/logs /app/backups \

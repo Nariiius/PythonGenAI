@@ -13,7 +13,7 @@ verify:
 	./scripts/verify.sh
 
 test:
-	docker compose run --rm --no-deps app python -m pytest -q
+	docker compose run --build --rm --no-deps app python -m pytest -q
 
 lint:
 	docker compose run --rm --no-deps app python -m ruff check .
