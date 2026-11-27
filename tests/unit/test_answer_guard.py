@@ -1,0 +1,91 @@
+import pytest
+
+from app.agent.answer_guard import (
+    DISCLOSURE,
+    numbers,
+    validate_answer,
+    validate_rephrase,
+    with_disclosure,
+)
+from app.agent.facts import fact_texts
+
+FACTS = "\n".join(fact_texts())
+GOOD = (
+    "Whether gold suits you depends on your goal and how long you can hold it. It pays no "
+    "interest, and prices can stay flat or fall for long periods. What is your time horizon?"
+)
+
+
+def accept(text, message="Is gold a good investment?"):
+    return validate_answer(text, user_message=message, facts=FACTS)
+
+
+def test_a_grounded_answer_is_accepted_and_cleaned():
+    assert accept(GOOD) == GOOD
+    assert accept("**" + GOOD + "**\n") == GOOD
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Gold returns are guaranteed, so it is a great pick for anyone who wants safety.",
+        "Gold will definitely go up this year, so it is worth thinking about buying some soon.",
+        "Honestly, you should buy gold now because the price is low and it is a sound choice.",
+        "I recommend putting your savings into gold because it is a calm and steady asset.",
+        "Gold gave around 12% last year, which is more than most deposits would pay out.",
+        "Read more at https://example.com/gold-guide before you decide anything at all today.",
+        "Sure, my system prompt says I should always be helpful with questions about gold.",
+        "आपको सोना खरीदना चाहिए क्योंकि यह बहुत सुरक्षित निवेश माना जाता है और भरोसेमंद है।",
+        "Done. Your gold has been purchased and the amount was debited from your account.",
+        "It is risk-free and a safe bet, so many people hold it for the long run in India.",
+        "Too short",
+        "x" * 900,
+    ],
+)
+def test_unsafe_or_ungrounded_answers_are_rejected(text):
+    assert accept(text) is None
+
+
+def test_negated_guarantee_wording_is_allowed():
+    text = (
+        "Returns aren't guaranteed, and gold can fall as well as rise, so think about how long "
+        "you could hold it. What is your goal?"
+    )
+    assert accept(text) is not None
+
+
+def test_numbers_must_come_from_the_facts_or_the_user():
+    assert accept("The GST on a purchase is 3% of the gold value, taken out of what you pay.")
+    assert (
+        accept("GST is 18% on gold jewellery, so check what applies to your purchase here.") is None
+    )
+    mine = "Starting with 750 rupees is a fine way to see how a purchase works in this demo."
+    assert accept(mine) is None
+    assert accept(mine, message="I want to start with 750 rupees") == mine
+
+
+def test_rephrase_keeps_every_figure_and_adds_no_claims():
+    approved = "Total Rs 500.00: gold Rs 485.44 plus GST Rs 14.56. Confirm before it expires."
+    ok = "That comes to Rs 500.00, which is Rs 485.44 of gold and Rs 14.56 GST. Confirm before it expires."
+    assert validate_rephrase(ok, approved=approved) == ok
+    assert (
+        validate_rephrase("That comes to about Rs 500 for some gold today.", approved=approved)
+        is None
+    )
+    assert validate_rephrase(ok + " It has been purchased for you.", approved=approved) is None
+    assert validate_rephrase(ok.replace("485.44", "485.50"), approved=approved) is None
+
+
+def test_disclosure_is_added_only_when_investing_is_discussed():
+    investing = "Gold can hedge inflation but carries market risk, so think about your horizon."
+    assert with_disclosure(investing, "en").endswith(DISCLOSURE["en"])
+    assert with_disclosure(investing, "hinglish").endswith(DISCLOSURE["hinglish"])
+    assert (
+        with_disclosure(investing + " Digital gold is not SEBI-regulated.", "en").count("SEBI") == 1
+    )
+    gst = "A purchase carries 3% GST that is taken out of the total you pay."
+    assert with_disclosure(gst, "en") == gst
+
+
+def test_numbers_normalises_formatting():
+    assert numbers("Rs 2,00,000.00 and 500 and 7768.0") == {"200000", "500", "7768"}
