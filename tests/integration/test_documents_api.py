@@ -107,3 +107,28 @@ def test_upload_indexes_the_last_accepted_passage_and_rejects_truncation(client,
     assert oversized.status_code == 413
     assert oversized.json()["error"]["code"] == "document_index_too_large"
     assert len(client.get("/documents", headers=buyer_a).json()["items"]) == 1
+
+
+def test_upload_replay_avoids_embedder_and_respects_erasure(client, buyer_a, services, monkeypatch):
+    body = {"title": "Indexed", "text": "This document is already searchable.", "synthetic": True}
+    headers = {**buyer_a, "Idempotency-Key": "document-encoder-replay"}
+    original = client.post("/documents", headers=headers, json=body)
+    assert original.status_code == 201
+    calls = []
+
+    def broken_encode(chunks):
+        calls.append(len(chunks))
+        raise RuntimeError("adapter error")
+
+    monkeypatch.setattr(services.embedder, "encode", broken_encode)
+    replay = client.post("/documents", headers=headers, json=body)
+    assert replay.status_code == 200
+    assert replay.json() == {**original.json(), "idempotent_replay": True}
+    assert calls == []
+    fresh = client.post("/documents", headers=buyer_a, json={**body, "title": "New upload"})
+    assert fresh.status_code == 503 and fresh.json()["error"]["code"] == "embedding_failed"
+    assert calls == [1]
+    doc_id = original.json()["document_id"]
+    assert client.delete(f"/documents/{doc_id}", headers=buyer_a).status_code == 200
+    assert client.post("/documents", headers=headers, json=body).status_code == 410
+    assert calls == [1]

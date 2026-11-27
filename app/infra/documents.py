@@ -8,13 +8,21 @@ import secrets
 import time
 import uuid
 from contextlib import contextmanager, suppress
-from datetime import timedelta
+from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from ..domain.clock import utc_now_iso
-from ..domain.idempotency import ReplayIntent, apply_replay, erase_scope, find_replay, save_result
+from ..domain.idempotency import (
+    ReplayIntent,
+    StoredResponse,
+    apply_replay,
+    erase_scope,
+    find_replay,
+    save_result,
+)
 from ..domain.types import Caller, DomainError
-from .db import write_tx
+from .db import read_tx, write_tx
 from .document_crypto import decrypt_document, encrypt_document
 from .embeddings import chunk_text, pack_vector
 
@@ -62,15 +70,35 @@ def _validate_upload(services, title: str, text: str, synthetic: bool) -> bytes:
             status=422,
         )
     if not isinstance(title, str) or not title.strip() or len(title) > 120:
-        raise DomainError("invalid_document_title", "Provide a title up to 120 characters.", status=422)
+        raise DomainError(
+            "invalid_document_title", "Provide a title up to 120 characters.", status=422
+        )
     if any(ord(character) < 32 and character not in "\t\n\r" for character in title):
-        raise DomainError("invalid_document_title", "The title contains unsupported characters.", status=422)
+        raise DomainError(
+            "invalid_document_title", "The title contains unsupported characters.", status=422
+        )
     if not isinstance(text, str) or not text.strip() or "\x00" in text:
         raise DomainError("invalid_document_text", "Document text must not be empty.", status=422)
     content = text.encode("utf-8")
     if len(content) > services.settings.document_max_bytes:
-        raise DomainError("document_too_large", "Document exceeds the upload size limit.", status=413)
+        raise DomainError(
+            "document_too_large", "Document exceeds the upload size limit.", status=413
+        )
     return content
+
+
+def _upload_replay(conn, intent: ReplayIntent, now: datetime) -> StoredResponse | None:
+    replay = find_replay(conn, intent, now)
+    if (
+        replay
+        and not conn.execute(
+            """SELECT 1 FROM documents WHERE document_id=? AND owner_user_id=?
+           AND status='active' AND expires_at>?""",
+            (replay.payload["document_id"], intent.owner_user_id, utc_now_iso(now)),
+        ).fetchone()
+    ):
+        raise DomainError("replay_erased", "The original document is unavailable.", status=410)
+    return replay
 
 
 def upload_document(
@@ -83,37 +111,53 @@ def upload_document(
     *,
     request_id: str,
 ) -> tuple[dict, bool]:
+    with read_tx(services.connect) as conn:
+        replay = _upload_replay(conn, intent, services.clock.now())
+    if replay:
+        return apply_replay(replay.payload), True
+
     content = _validate_upload(services, title, text, synthetic)
     safe_title = " ".join(title.split())
-    now = services.clock.now()
-    now_iso = utc_now_iso(now)
     document_id = str(uuid.uuid4())
     object_key = f"documents/{secrets.token_hex(24)}"
     key_version = 1
-    expires_at = utc_now_iso(now + timedelta(days=services.settings.retention_days))
-    chunks = chunk_text(
-        text,
-        getattr(services.embedder, "tokenizer", None),
-        max_tokens=96,
-        overlap=16,
-        max_chunks=MAX_DOCUMENT_CHUNKS + 1,
-    )
-    if len(chunks) > MAX_DOCUMENT_CHUNKS:
-        raise DomainError(
-            "document_index_too_large",
-            "The text exceeds the searchable document limit.",
-            status=413,
+    try:
+        chunks = chunk_text(
+            text,
+            getattr(services.embedder, "tokenizer", None),
+            max_tokens=96,
+            overlap=16,
+            max_chunks=MAX_DOCUMENT_CHUNKS + 1,
         )
-    if not chunks:
-        raise DomainError("invalid_document_text", "Document has no searchable text.", status=422)
-    vectors = services.embedder.encode(chunks)
-    if len(vectors) != len(chunks):
-        raise DomainError("embedding_failed", "Document indexing is unavailable.", status=503)
-    encoded_vectors = [pack_vector(vector, dimension=services.embedder.dimension) for vector in vectors]
+        if len(chunks) > MAX_DOCUMENT_CHUNKS:
+            raise DomainError(
+                "document_index_too_large",
+                "The text exceeds the searchable document limit.",
+                status=413,
+            )
+        if not chunks:
+            raise DomainError(
+                "invalid_document_text", "Document has no searchable text.", status=422
+            )
+        vectors = services.embedder.encode(chunks)
+        if len(vectors) != len(chunks):
+            raise ValueError("incorrect vector count")
+        encoded_vectors = [
+            pack_vector(vector, dimension=services.embedder.dimension) for vector in vectors
+        ]
+    except DomainError:
+        raise
+    except Exception as exc:
+        raise DomainError(
+            "embedding_failed", "Document indexing is unavailable.", status=503
+        ) from exc
 
     with document_lock(services):
         with write_tx(services.connect) as conn:
-            replay = find_replay(conn, intent, now)
+            now = services.clock.now()
+            now_iso = utc_now_iso(now)
+            expires_at = utc_now_iso(now + timedelta(days=services.settings.retention_days))
+            replay = _upload_replay(conn, intent, now)
             if replay:
                 return apply_replay(replay.payload), True
             active_count = conn.execute(
@@ -182,7 +226,7 @@ def upload_document(
                 payload = _document_payload(row)
                 save_result(
                     conn,
-                    intent,
+                    replace(intent, scope_kind="document", scope_id=document_id),
                     payload,
                     now,
                     http_status=201,
@@ -274,7 +318,9 @@ def download_document(services, caller: Caller, document_id: str) -> tuple[dict,
         )
     except Exception as exc:
         raise DomainError(
-            "document_storage_unavailable", "Document content is temporarily unavailable.", status=503
+            "document_storage_unavailable",
+            "Document content is temporarily unavailable.",
+            status=503,
         ) from exc
     conn = services.connect()
     try:
@@ -391,7 +437,9 @@ def delete_document(
                     """UPDATE idempotency_records SET response_json=?
                        WHERE owner_user_id=? AND operation=? AND key_digest=? AND erased=0""",
                     (
-                        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+                        json.dumps(
+                            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                        ),
                         intent.owner_user_id,
                         intent.operation,
                         intent.key_digest,
