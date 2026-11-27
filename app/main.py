@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from .api.errors import domain_error_handler, unhandled_error_handler, validation_error_handler
 from .api.gold import router as gold_router
 from .api.middleware import RequestContextMiddleware
+from .api.sips import router as sips_router
 from .api.system import router as system_router
 from .config import Settings
 from .domain.types import DomainError
@@ -64,4 +65,5 @@ def create_app(
     app.add_exception_handler(Exception, unhandled_error_handler)
     app.include_router(system_router)
     app.include_router(gold_router)
+    app.include_router(sips_router)
     return app

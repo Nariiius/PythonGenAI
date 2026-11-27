@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from pydantic import BaseModel, ConfigDict, Field
+
+from ..domain.types import Frequency
 
 
 class StrictModel(BaseModel):
@@ -15,3 +19,18 @@ class PurchasePreviewRequest(StrictModel):
 
 class PurchaseConfirmRequest(StrictModel):
     proposal_id: str = Field(min_length=1, max_length=64)
+
+
+class SipPreviewRequest(StrictModel):
+    total_inr: str = Field(min_length=1, max_length=24)
+    frequency: Frequency
+    start_date: date | None = None
+    anchor_day: int | None = Field(default=None, ge=1, le=31)
+
+
+class SipConfirmRequest(StrictModel):
+    proposal_id: str = Field(min_length=1, max_length=64)
+
+
+class SipTransitionRequest(StrictModel):
+    expected_version: int = Field(ge=1)
