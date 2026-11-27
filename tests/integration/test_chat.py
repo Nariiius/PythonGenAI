@@ -525,3 +525,13 @@ def test_amendment_survives_a_remark_between_the_proposal_and_the_change(client,
     say("thanks")
     changed = say("ok go ahead with 2500")
     assert changed["proposal"]["breakdown"]["total_inr"] == "2500.00"
+
+
+def test_ledger_limits_and_rate_questions_answer_without_creating_proposals(client, buyer_a, db):
+    assert "Ledger" in client.post("/chat", headers=buyer_a, json={"message": "where can I check my purchase?"}).json()["reply"]
+    assert "Ledger" in client.post("/chat", headers=buyer_a, json={"message": "how much gold did I buy so far?"}).json()["reply"]
+    limits = client.post("/chat", headers=buyer_a, json={"message": "what is the minimum and maximum gold I can buy here?"}).json()
+    assert "₹10.00" in limits["reply"] and "₹2,00,000.00" in limits["reply"]
+    rate = client.post("/chat", headers=buyer_a, json={"message": "mujhe gold nahi kharidna, bas rate jaanna hai"}).json()
+    assert rate["intent"] == "price_quote" and "₹7768.00/g" in rate["reply"]
+    assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0

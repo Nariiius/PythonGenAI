@@ -249,3 +249,18 @@ def test_unrelated_chat_still_declines(message):
 def test_backing_out_is_acknowledged_not_declined(message):
     decision = route_message(message)
     assert (decision.intent, decision.note) == (Intent.CLARIFY, "nevermind")
+
+
+def test_hinglish_questions_rate_quotes_and_limits_route_accurately():
+    assert route_message("where can I check my purchase?").note == "ledger_help"
+    assert route_message("how much gold did I buy so far?").note == "ledger_help"
+    assert route_message("what is the minimum and maximum gold I can buy here?").intent == Intent.GOLD_QA
+    assert route_message("ok, how much gold can I get for 1000 rupees?").intent == Intent.PRICE_QUOTE
+    assert route_message("chalo 500 rupay ka sona kitna milega?").intent == Intent.PRICE_QUOTE
+    assert route_message("aaj sone ka bhav kya chal raha hai?").intent == Intent.PRICE_QUOTE
+    assert route_message("mujhe gold nahi kharidna, bas rate jaanna hai").intent == Intent.PRICE_QUOTE
+    assert route_message("par agar price gir gaya toh?").language == Language.HINGLISH
+    sip_q = route_message("par agar beech mein paise na hon toh SIP rok sakte hain?")
+    assert (sip_q.intent, sip_q.note) == (Intent.GOLD_QA, "sip_question")
+    buy_no_sip = route_message("theek hai, par mujhe abhi ek baar 750 ka gold lena hai, SIP nahi")
+    assert (buy_no_sip.intent, buy_no_sip.amount) == (Intent.BUY_INTENT, 750)

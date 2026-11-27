@@ -64,6 +64,9 @@ def test_tax_followups_use_the_current_quote_even_without_keys(client, buyer_a):
         assert f"₹{tax} GST" in answer["reply"]
         assert answer["actions"] == [] and answer["model_mode"] == "offline"
         assert say("And how much is the tax on that?")["idempotent_replay"]
+    say("How much gold for 2500 rupees?")
+    assert "₹72.82 GST" in say("and how much GST is in that?")["reply"]
+    assert "₹72.82 GST" in say("aur isme gst kitna hai?")["reply"]
 
 
 def test_after_a_purchase_the_assistant_points_to_the_actual_ledger(client, buyer_a, db):
@@ -95,6 +98,9 @@ def test_a_language_switch_lasts_for_this_conversation_only(client, buyer_a):
     assert ask(question, fresh)["language"] == "en"
     ask("switch to English")
     assert ask(question)["language"] == "en"
+    ask("actually in hinglish please")
+    assert ask(question)["language"] == "hinglish"
+    assert ask("can you explain that more simply?")["intent"] == "gold_qa"
 
 
 def test_restate_a_comparison_in_hinglish_without_a_model(client, buyer_a):

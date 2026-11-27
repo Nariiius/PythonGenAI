@@ -46,12 +46,14 @@ _NEGATION = (
     "no ",
     "never",
     "nahi",
+    "bina ",
     "without",
     "cannot",
     "nor ",
     "isn",
     "aren",
 )
+_POST_NEGATION = re.compile(r"\b(?:nahi|nahin|nhi|bina)\b")
 _UNSUPPORTED_PRODUCT_TERMS = re.compile(
     r"\b(?:no|without (?:a |any )?|zero)\s*lock[- ]?in\b|\block[- ]?in[- ]free\b|"
     r"\block[- ]?in (?:period )?nahi\b",
@@ -99,7 +101,8 @@ def _unguarded_guarantee(text: str) -> bool:
     lowered = text.lower()
     for match in _GUARANTEE.finditer(lowered):
         before = lowered[max(0, match.start() - 30) : match.start()]
-        if not any(word in before for word in _NEGATION):
+        after = lowered[match.end() : match.end() + 28].split(".")[0].split(",")[0]
+        if not any(word in before for word in _NEGATION) and not _POST_NEGATION.search(after):
             return True
     return False
 
