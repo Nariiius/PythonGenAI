@@ -64,7 +64,10 @@ _CLAIMS = re.compile(
 )
 _EXPLANATORY_CLAIMS = re.compile(
     r"\b(?:confirmed|recorded)\s+(?:purchases?|orders?|sips?|instalments?|transactions?)\b|"
-    r"\b(?:when|once|if|unless|before|until)\s+(?:you confirm|(?:a |each |an )?(?:purchase|order|sip|instalment|it)\s+(?:is|gets?)\s+confirmed|purchases?\s+are\s+confirmed|it\s+(?:is|gets?)\s+recorded)\b|"
+    r"\b(?:when|once|if|unless|before|until)\s+(?:you confirm|confirmed|"
+    r"(?:a |each |an |the )?(?:purchase|order|sip|instalment|it)\s+(?:is|gets?)\s+(?:confirmed|recorded)|"
+    r"purchases?\s+are\s+(?:confirmed|recorded))"
+    r"(?:,\s*(?:it|that|they)\s+(?:is|are|gets?|will be)\s+recorded)?\b|"
     r"\b(?:gst|tax|fees?|charges?|spread)\s+(?:is|are|gets?|may be)\s+charged\b|"
     r"\bcharged\s+(?:on|per|as)\s+(?:a |each )?(?:purchase|order|instalment|gst)\b",
     re.I,
