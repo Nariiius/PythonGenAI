@@ -3,8 +3,26 @@
 let bearerToken = "";
 let userId = "";
 let conversationId = "";
+let sessionGeneration = 0;
 
 const byId = (id) => document.getElementById(id);
+
+function resetAccount() {
+  sessionGeneration += 1;
+  bearerToken = "";
+  userId = "";
+  conversationId = "";
+  byId("token").value = "";
+  byId("message").value = "";
+  byId("messages").replaceChildren();
+  byId("ledger").textContent = "Connect to load your activity.";
+  byId("sips").textContent = "No SIPs loaded.";
+  byId("connection").textContent = "Not connected";
+  byId("send").disabled = true;
+  byId("refresh").disabled = true;
+  byId("disconnect").disabled = true;
+  return sessionGeneration;
+}
 
 async function api(path, options = {}) {
   const headers = new Headers(options.headers || {});
@@ -31,10 +49,12 @@ function addLine(kind, text) {
 }
 
 function addAction(line, action) {
+  const session = sessionGeneration;
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = action.label;
   button.addEventListener("click", async () => {
+    if (session !== sessionGeneration || !userId) return;
     button.disabled = true;
     try {
       let path;
@@ -63,13 +83,14 @@ function addAction(line, action) {
         headers: { "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify(body),
       });
+      if (session !== sessionGeneration) return;
       addLine("assistant", result.status === "committed"
         ? `Purchase recorded. ${result.breakdown.total_inr} INR · ${result.breakdown.grams} g`
         : result.sip_id ? `SIP ${result.status}. Next run: ${result.next_run_date || "none"}`
           : `SIP status: ${result.status}`);
-      await refreshAccount();
+      await refreshAccount(session);
     } catch (error) {
-      addLine("error", error.message);
+      if (session === sessionGeneration) addLine("error", error.message);
     } finally {
       button.disabled = false;
     }
@@ -105,12 +126,13 @@ function showTurn(turn) {
   }
 }
 
-async function refreshAccount() {
-  if (!bearerToken) return;
+async function refreshAccount(session = sessionGeneration) {
+  if (session !== sessionGeneration || !userId) return;
   const [ledger, sips] = await Promise.all([
     api(`/users/${encodeURIComponent(userId)}/ledger?limit=20`),
     api("/sips?limit=50"),
   ]);
+  if (session !== sessionGeneration) return;
   const ledgerNode = byId("ledger");
   ledgerNode.replaceChildren();
   if (!ledger.items.length) ledgerNode.textContent = "No ledger entries yet.";
@@ -135,26 +157,46 @@ async function refreshAccount() {
 byId("connect").addEventListener("click", async () => {
   const candidate = byId("token").value.trim();
   if (!candidate) return;
+  const session = resetAccount();
   bearerToken = candidate;
-  byId("token").value = "";
+  byId("connection").textContent = "Connecting…";
+  byId("disconnect").disabled = false;
   try {
     const identity = await api("/me");
+    if (session !== sessionGeneration) return;
     userId = identity.user_id;
     byId("connection").textContent = `Connected as ${identity.role}`;
-    await refreshAccount();
+    byId("send").disabled = false;
+    byId("refresh").disabled = false;
   } catch (error) {
-    bearerToken = "";
-    byId("connection").textContent = "Not connected";
-    addLine("error", error.message);
+    if (session === sessionGeneration) {
+      resetAccount();
+      addLine("error", error.message);
+    }
+    return;
+  }
+  try {
+    await refreshAccount(session);
+  } catch (error) {
+    if (session === sessionGeneration) addLine("error", error.message);
   }
 });
 
-byId("refresh").addEventListener("click", () => refreshAccount().catch((error) => addLine("error", error.message)));
+byId("disconnect").addEventListener("click", resetAccount);
+byId("refresh").addEventListener("click", async () => {
+  const session = sessionGeneration;
+  try {
+    await refreshAccount(session);
+  } catch (error) {
+    if (session === sessionGeneration) addLine("error", error.message);
+  }
+});
 byId("chat-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const input = byId("message");
   const message = input.value.trim();
-  if (!message || !bearerToken) return;
+  if (!message || !userId) return;
+  const session = sessionGeneration;
   input.value = "";
   addLine("user", message);
   try {
@@ -163,9 +205,10 @@ byId("chat-form").addEventListener("submit", async (event) => {
       headers: { "Idempotency-Key": crypto.randomUUID() },
       body: JSON.stringify({ message, conversation_id: conversationId || null }),
     });
+    if (session !== sessionGeneration) return;
     conversationId = turn.conversation_id;
     showTurn(turn);
   } catch (error) {
-    addLine("error", error.message);
+    if (session === sessionGeneration) addLine("error", error.message);
   }
 });

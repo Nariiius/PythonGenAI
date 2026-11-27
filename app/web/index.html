@@ -18,6 +18,7 @@
         <label for="token">Demo bearer token</label>
         <input id="token" type="password" autocomplete="off" placeholder="Paste buyer token">
         <button id="connect" type="button">Connect</button>
+        <button id="disconnect" type="button" class="quiet" disabled>Disconnect</button>
         <span id="connection" role="status">Not connected</span>
       </section>
       <section class="workspace">
@@ -26,13 +27,13 @@
           <form id="chat-form">
             <label class="sr-only" for="message">Your message</label>
             <input id="message" maxlength="1000" placeholder="Ask about gold, get a quote, or plan a SIP">
-            <button type="submit">Send</button>
+            <button id="send" type="submit" disabled>Send</button>
           </form>
         </section>
         <aside class="panel account">
           <div class="section-head">
             <div><p class="eyebrow">YOUR ACCOUNT</p><h2>Ledger</h2></div>
-            <button id="refresh" type="button" class="quiet">Refresh</button>
+            <button id="refresh" type="button" class="quiet" disabled>Refresh</button>
           </div>
           <div id="ledger" class="ledger muted">Connect to load your activity.</div>
           <div class="section-head sips-head"><div><p class="eyebrow">AUTOMATIC SAVING</p><h2>SIPs</h2></div></div>
