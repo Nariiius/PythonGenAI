@@ -26,6 +26,7 @@ from .serializers import money_dict, proposal_dict, receipt_dict
 from .types import (
     Caller,
     DomainError,
+    MoneyBreakdown,
     Page,
     PriceSnapshot,
     PurchaseProposal,
@@ -52,16 +53,18 @@ def terms_to_json(terms: PurchaseTerms) -> str:
     )
 
 
-def terms_from_json(raw: str, *, maximum: Decimal) -> PurchaseTerms:
+def terms_from_json(raw: str) -> PurchaseTerms:
     data = json.loads(raw)
     breakdown = data["breakdown"]
     price = data["price"]
     return PurchaseTerms(
         total_inr=Decimal(data["total_inr"]),
-        breakdown=calculate_purchase(
-            Decimal(data["total_inr"]),
-            Decimal(breakdown["buy_price_per_gram"]),
-            maximum=maximum,
+        breakdown=MoneyBreakdown(
+            total_inr=Decimal(breakdown["total_inr"]),
+            gold_value_inr=Decimal(breakdown["gold_value_inr"]),
+            gst_inr=Decimal(breakdown["gst_inr"]),
+            buy_price_per_gram=Decimal(breakdown["buy_price_per_gram"]),
+            grams=Decimal(breakdown["grams"]),
         ),
         price=PriceSnapshot(
             status="available",
@@ -308,12 +311,12 @@ def confirm_purchase(
                 return apply_replay(payload), True
 
             require_writes_allowed(conn)
-            terms = terms_from_json(row["terms_json"], maximum=services.settings.max_purchase_inr)
+            terms = terms_from_json(row["terms_json"])
             locked = check_locked_price(terms, now, provider_is_available=provider_is_available)
 
             # Reapply every invariant independently of stored values.
             checked_total = parse_amount(
-                format(terms.total_inr, ".2f"),
+                format(terms.total_inr, "f"),
                 minimum=services.settings.min_purchase_inr,
                 maximum=services.settings.max_purchase_inr,
             )
@@ -322,7 +325,7 @@ def confirm_purchase(
                 terms.price.price_inr_per_gram,
                 maximum=services.settings.max_purchase_inr,
             )
-            if recomputed.as_strings() != terms.breakdown.as_strings():
+            if recomputed != terms.breakdown:
                 raise DomainError(
                     "internal_terms_mismatch",
                     "Stored financial terms failed verification.",

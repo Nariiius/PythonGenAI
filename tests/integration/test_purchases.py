@@ -65,3 +65,24 @@ def test_purchase_proposal_is_not_visible_to_another_buyer(client, buyer_a, buye
 def test_purchase_rejects_numeric_json_amount(client, buyer_a):
     response = client.post("/purchases/preview", headers=buyer_a, json={"total_inr": 10})
     assert response.status_code == 422
+
+
+def test_confirmation_checks_against_the_breakdown_shown_to_buyer(client, buyer_a, services):
+    import json
+
+    from app.infra.db import write_tx
+
+    preview = client.post("/purchases/preview", headers=buyer_a, json={"total_inr": "500"})
+    proposal_id = preview.json()["proposal_id"]
+    with write_tx(services.connect) as conn:
+        raw = conn.execute("SELECT terms_json FROM proposals WHERE proposal_id=?", (proposal_id,))
+        terms = json.loads(raw.fetchone()["terms_json"])
+        terms["breakdown"]["grams"] = "0.9000"
+        conn.execute(
+            "UPDATE proposals SET terms_json=? WHERE proposal_id=?", (json.dumps(terms), proposal_id)
+        )
+    response = client.post("/purchases", headers=buyer_a, json={"proposal_id": proposal_id})
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_terms_mismatch"
+    with services.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
