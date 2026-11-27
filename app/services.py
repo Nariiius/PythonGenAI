@@ -30,6 +30,7 @@ class AppServices:
     connect: Callable[[], sqlite3.Connection]
     secret: bytes
     price_provider: Any = None
+    text_generator: Any = None
     embedder: Any = None
     objects: Any = None
     migrations_dir: Path = MIGRATIONS_DIR
@@ -44,6 +45,7 @@ def build_services(
     *,
     clock: Clock | None = None,
     price_provider: Any = None,
+    text_generator: Any = None,
     embedder: Any = None,
     objects: Any = None,
 ) -> AppServices:
@@ -52,6 +54,15 @@ def build_services(
         price_provider = ConfiguredPriceProvider(
             settings.demo_gold_price_inr,
             outage=lambda: settings.simulate_price_outage,
+        )
+    if text_generator is None and settings.gemini_api_key is not None:
+        from .agent.gemini import GeminiFlashTextGenerator
+
+        text_generator = GeminiFlashTextGenerator(
+            api_key=settings.gemini_api_key.get_secret_value(),
+            model=settings.gemini_model,
+            timeout_seconds=settings.gemini_timeout_seconds,
+            max_output_tokens=settings.gemini_max_output_tokens,
         )
     initialize_db(settings.resolved_db_path)
 
@@ -68,6 +79,7 @@ def build_services(
         connect=connect,
         secret=load_or_create_secret(settings.resolved_secrets_dir),
         price_provider=price_provider,
+        text_generator=text_generator,
         embedder=embedder,
         objects=objects,
     )

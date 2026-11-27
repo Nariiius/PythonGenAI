@@ -79,6 +79,15 @@ function addAction(line, action) {
 
 function showTurn(turn) {
   const line = addLine("assistant", turn.reply);
+  const modelLabels = {
+    model_assisted: "Gemini wording",
+    offline_fallback: "Deterministic fallback",
+    offline: "Deterministic response",
+  };
+  const mode = document.createElement("small");
+  mode.className = "muted";
+  mode.textContent = ` · ${modelLabels[turn.model_mode] || "Deterministic response"}`;
+  line.append(mode);
   if (turn.proposal?.kind === "purchase") {
     const b = turn.proposal.breakdown;
     addLine("detail", `Quote ${b.total_inr}: gold ${b.gold_value_inr} + GST ${b.gst_inr}; ${b.grams} g`);

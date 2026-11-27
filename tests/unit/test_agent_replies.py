@@ -24,6 +24,27 @@ def test_gold_advice_is_qualified_and_cited(services):
     assert draft.citations
 
 
+def test_gold_fd_comparison_uses_rbi_and_sebi_facts(services):
+    message = "Should I buy gold or put it in an FD?"
+    draft = draft_reply(services, _caller(services), route_message(message), message)
+    assert "buy/sell spread" in draft.reply
+    assert "early withdrawal" in draft.reply
+    assert "not SEBI-regulated" in draft.reply
+    assert "personalized investment advice" in draft.reply
+    assert {citation.source_id for citation in draft.citations} >= {
+        "rbi-term-deposits",
+        "sebi-digital-gold",
+    }
+
+
+def test_other_gold_comparisons_stay_deterministic_without_inventing_terms(services):
+    message = "Compare gold with mutual funds"
+    draft = draft_reply(services, _caller(services), route_message(message), message)
+    assert "Without current terms" in draft.reply
+    assert "can't compare expected returns" in draft.reply
+    assert "rbi-term-deposits" not in {citation.source_id for citation in draft.citations}
+
+
 def test_outage_quote_does_not_fabricate_price(services):
     from app.infra.db import write_tx
 

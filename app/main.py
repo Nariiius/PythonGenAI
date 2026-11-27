@@ -52,9 +52,14 @@ def create_app(
                 status="retry_pending",
                 error_code="audit_export_failed",
             )
-        yield
-        container.logger.emit("app_stopped", request_id="shutdown", user_id=None)
-        container.logger.close()
+        try:
+            yield
+        finally:
+            close_generator = getattr(container.text_generator, "close", None)
+            if close_generator is not None:
+                close_generator()
+            container.logger.emit("app_stopped", request_id="shutdown", user_id=None)
+            container.logger.close()
 
     app = FastAPI(
         title="Simplify Gold Demo",
