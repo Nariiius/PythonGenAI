@@ -47,7 +47,7 @@ curl -s -H 'X-Demo-User: buyer_a' -H 'Content-Type: application/json' \
 
 The dashboard accepts `buyer_a` in its token box. This is a demo convenience, not authentication: anyone who can reach the port can act as either buyer. Set `OPEN_DEMO_ACCESS=false` to require tokens. The startup log line records the mode as `access_mode`.
 
-For Gemini Flash wording, copy `.env.example` to `.env`, set `GEMINI_API_KEY`, then restart the app. The key is optional. Without it, approved deterministic wording is returned. The model only rewrites safe ordinary gold Q&A or clarification replies; deterministic code selects intent and sources, performs comparisons and money math, and controls all proposals and writes. Private document questions and structured financial actions bypass Gemini.
+To have Gemini write the replies, copy `.env.example` to `.env`, set `GEMINI_API_KEY`, then restart the app (`make down && make up`). The key is optional and is never logged. With it, Gemini answers gold and savings questions from a fixed fact list and the previous reply, rewords clarification and decline messages, and labels requests the keyword router could not place, such as a Hinglish purchase phrase. Code still parses amounts and dates, does all money math, enforces limits, keeps private documents away from the model, and requires the confirm button for every purchase and SIP. Replies the model writes are checked and replaced by the offline reply if they add figures, links, predictions or advice to buy. Without a key the offline replies are used, and `make verify` and the test suite run that way. The dashboard shows which mode produced each reply.
 
 The configured rate defaults to `₹7,768.00/gram` and is explicitly a demo value, not a live quote. Purchase totals include 3% GST. Prices use a five-minute cache; new transactions fail closed if the provider is unavailable and that cache is expired. See [decisions](DECISION_LOG.md) for the policy and [unfinished work](UNFINISHED.md) for model and deployment limits.
 
@@ -57,7 +57,7 @@ The configured rate defaults to `₹7,768.00/gram` and is explicitly a demo valu
 - Daily, weekly, and monthly SIP schedules with day-of-month clamping, versioned pause/resume/cancel, and unique dated instalments.
 - SQLite migrations, bearer identity and role checks, redacted JSONL, append-only audit events, replay-safe operations, and a logs-only trace tool.
 - AES-GCM encrypted synthetic text uploads in SeaweedFS, owner-scoped retrieval, deletion/retention, memory/history controls, feedback and support workflows.
-- A configurable Gemini Flash text adapter. The default Compose image uses deterministic 384-dimensional hashing vectors; the optional `embeddings` extra enables a local Sentence Transformers adapter when a model snapshot is supplied.
+- A configurable Gemini text adapter with model fallback and output checks. The default Compose image uses deterministic 384-dimensional hashing vectors; the optional `embeddings` extra enables a local Sentence Transformers adapter when a model snapshot is supplied.
 - Verified backup and isolated restore commands: `python -m scripts.demo backup --output /app/backups/archive.zip` and `python -m scripts.demo restore --input <archive> --target-data <fresh-directory> --secrets-dir <key-directory>`.
 
 ## API map
