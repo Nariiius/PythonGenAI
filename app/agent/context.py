@@ -97,7 +97,8 @@ def read_last_proposal(conn, user_id: str, conversation_id: str, now: datetime) 
 _QUOTE_TAX = re.compile(
     r"(?:(?:and |so )?(?:how much (?:is |was |of (?:that|it) is )?|what about |what(?: is|'s) |"
     r"is |does (?:that|it) include )?(?:the )?(?:3\s*% )?(?:gst|tax))"
-    r"(?: (?:on (?:that|it|this)|in (?:that|this)|included|extra))?[?.!]*"
+    r"(?: (?:is |was )?(?:on (?:that|it|this)|in (?:that|this)|included|extra))?[?.!]*|"
+    r"(?:aur |toh )?(?:isme |usme )?(?:gst|tax) kitna(?: hai| lagta hai| lagega)?[?.!]*"
 )
 
 
@@ -140,7 +141,7 @@ def amend_decision(decision: RouteDecision, text: str, proposal: dict | None) ->
 
 
 _FOLLOW_UP = re.compile(
-    r"^(?:(?:ok(?:ay)?|and|but|so|hmm|well|then)[, ]+)*(?:why\b|how come|how so|explain|elaborate|"
+    r"^(?:(?:ok(?:ay)?|and|but|so|hmm|well|then|can you|could you|please)[, ]+)*(?:why\b|how come|how so|explain|elaborate|"
     r"tell me more|more (?:details|info)|what do you mean|simpl|in (?:hinglish|english|hindi)\b|"
     r"briefly|short(?:er)? (?:answer|version)|in short|tl;?dr|give (?:me )?an example|for example)"
 )
@@ -180,19 +181,25 @@ def follow_up_decision(
         and decision.security_event is None
         and last_reply is not None
         and last_reply[1] != Intent.OFF_TOPIC.value
-        and _FOLLOW_UP.search(normalize_text(text))
+        and (_FOLLOW_UP.search(normalized) or requested_chat_language(text) is not None)
     ):
         return replace(decision, intent=Intent.GOLD_QA)
     return decision
 
 
 def requested_chat_language(text: str) -> Language | None:
+    normalized = normalize_text(text)
     match = re.fullmatch(
-        r"(?:please )?(?:(?:reply|answer|say that|continue|switch) )?(?:in |to )?"
-        r"(english|hinglish)(?: please)?[.?!]*",
-        normalize_text(text),
+        r"(?:(?:actually|ok|okay|wait|sorry|please|can you|could you|now)[, ]+)*"
+        r"(?:(?:reply|answer|talk|speak|respond|say (?:that|it)|continue|switch|write) )?"
+        r"(?:in |to )?(english|hinglish)(?: please)?[.?!]*|"
+        r"(english|hinglish) (?:mein|me) (?:bolo|bol|batana|batao|jawab do|reply karo)(?: please)?[.?!]*",
+        normalized,
     )
-    return (Language.EN if match[1] == "english" else Language.HINGLISH) if match else None
+    if not match:
+        return None
+    picked = match[1] or match[2]
+    return Language.EN if picked == "english" else Language.HINGLISH
 
 
 def read_chat_language(conn, user_id, conversation_id, now) -> Language | None:
