@@ -7,6 +7,9 @@ let sessionGeneration = 0;
 let pendingChat = null;
 const actionRequests = new Map();
 
+// In open demo mode the server accepts these names instead of a token.
+const DEMO_USERS = new Set(["buyer_a", "buyer_b"]);
+
 const byId = (id) => document.getElementById(id);
 
 function resetAccount() {
@@ -53,7 +56,8 @@ function postOptions(request) {
 
 async function api(path, options = {}) {
   const headers = new Headers(options.headers || {});
-  headers.set("Authorization", `Bearer ${bearerToken}`);
+  if (DEMO_USERS.has(bearerToken)) headers.set("X-Demo-User", bearerToken);
+  else headers.set("Authorization", `Bearer ${bearerToken}`);
   if (options.body) headers.set("Content-Type", "application/json");
   const response = await fetch(path, { ...options, headers, cache: "no-store" });
   const payload = response.headers.get("content-type")?.includes("json")

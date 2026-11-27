@@ -198,3 +198,20 @@ test("lost chat and purchase responses retry exactly the same bodies and keys", 
   assert.match(screen.id("messages").textContent, /Purchase recorded/);
   assert.equal(button.disabled, true);
 });
+
+test("a demo user name is sent as X-Demo-User and never as a bearer token", async () => {
+  const seen = [];
+  const screen = loadDashboard((url, options) => {
+    seen.push({
+      demo: options.headers.get("X-Demo-User"),
+      auth: options.headers.get("Authorization"),
+    });
+    if (url === "/me") return json({ user_id: "a", role: "buyer" });
+    return json({ items: [] });
+  });
+  await screen.connect("buyer_a");
+  assert.ok(seen.length >= 3);
+  for (const request of seen) assert.deepEqual(request, { demo: "buyer_a", auth: null });
+  await screen.connect("not-a-demo-user");
+  assert.deepEqual(seen.at(-1), { demo: null, auth: "Bearer not-a-demo-user" });
+});
