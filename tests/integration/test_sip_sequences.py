@@ -70,3 +70,12 @@ def test_sip_approval_replays_original_state_across_keys(client, buyer_a, servic
     current = client.get(sip_path, headers=buyer_a).json()
     assert current["version"] == 2
     assert current["status"] == "paused"
+
+
+def test_sip_start_date_requires_a_calendar_date_string(client, buyer_a, services):
+    services.clock = FixedClock(datetime(2028, 2, 1, 12, 0, tzinfo=UTC))
+    assert _preview(client, buyer_a, start_date="2028-02-29").status_code == 201
+    for invalid in ("2027-02-29", "2028-02-1", "2028-02-29T00:00:00Z", 1835395200):
+        response = _preview(client, buyer_a, start_date=invalid)
+        assert response.status_code == 422
+        assert "start_date" in response.json()["error"]["details"]["fields"]

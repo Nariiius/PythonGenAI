@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..domain.types import Frequency
 
@@ -25,8 +26,17 @@ class PurchaseConfirmRequest(StrictModel):
 class SipPreviewRequest(StrictModel):
     total_inr: str = Field(min_length=1, max_length=24)
     frequency: Frequency
-    start_date: date | None = Field(default=None, strict=False)
+    start_date: date | None = None
     anchor_day: int | None = Field(default=None, ge=1, le=31)
+
+    @field_validator("start_date", mode="before")
+    @classmethod
+    def parse_calendar_date(cls, value: object) -> date | None:
+        if value is None:
+            return None
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+            raise ValueError("Use YYYY-MM-DD for a SIP start date.")
+        return date.fromisoformat(value)
 
 
 class SipConfirmRequest(StrictModel):
