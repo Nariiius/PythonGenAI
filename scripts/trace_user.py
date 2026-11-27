@@ -23,12 +23,20 @@ INTERESTING = (
     "language",
     "status",
     "error_code",
+    "reason_code",
     "proposal_id",
     "ledger_tx_id",
     "sip_id",
     "scheduled_date",
     "price_source",
     "price_inr_per_gram",
+    "price_observed_at",
+    "price_age_seconds",
+    "total_inr",
+    "gold_value_inr",
+    "gst_inr",
+    "buy_price_per_gram",
+    "grams",
     "price_stale",
     "idempotency_key",
     "conversation_id",
@@ -87,6 +95,21 @@ def load_events(path: Path, user_id: str, *, warn: Any = None) -> list[Event]:
                     continue
                 seen_ids.add(event_id)
             events.append(Event(position=position, timestamp=timestamp, data=data))
+    # Older workers also logged a receipt directly, without the outbox event ID.
+    def receipt_key(event: Event) -> tuple:
+        return event.data["event_type"], event.data.get("ledger_tx_id")
+
+    receipts = {"purchase_committed", "sip_instalment_committed"}
+    exported = {
+        receipt_key(event)
+        for event in events
+        if event.data["event_type"] in receipts and event.data.get("event_id")
+    }
+    events = [
+        event
+        for event in events
+        if event.data.get("event_id") or receipt_key(event) not in exported
+    ]
     events.sort(key=lambda event: (event.timestamp, event.position))
     return events
 

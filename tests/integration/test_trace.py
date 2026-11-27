@@ -46,7 +46,7 @@ def test_trace_filters_dedupes_and_orders(tmp_path, capsys):
     assert main(["A", "--log-file", str(path)]) == 0
     out = capsys.readouterr()
     rows = out.out.strip().splitlines()
-    assert len(rows) == 4
+    assert len(rows) == 3
     assert "price_selected" in rows[0]
     assert "chat_routed" in rows[1]
     assert "purchase_committed" in rows[2]
@@ -109,7 +109,7 @@ def test_quote_trace_matches_caller_request_and_outage(client, buyer_a, buyer_b,
                 assert event["reason_code"] == "price_outage_simulated"
 
 
-def test_audit_jsonl_preserves_exact_receipt_breakdowns(client, buyer_a, services):
+def test_audit_jsonl_preserves_exact_receipt_breakdowns(client, buyer_a, services, capsys):
     from datetime import UTC, date, datetime
 
     from app.domain.clock import FixedClock
@@ -146,3 +146,16 @@ def test_audit_jsonl_preserves_exact_receipt_breakdowns(client, buyer_a, service
         event = committed[ledger_id]
         assert {key: event[key] for key in receipt["breakdown"]} == receipt["breakdown"]
         assert event["price_observed_at"] == receipt["price"]["observed_at"]
+
+    assert main([owner, "--log-file", str(services.settings.log_path)]) == 0
+    rendered = capsys.readouterr().out.splitlines()
+    for ledger_id, receipt in receipts.items():
+        lines = [
+            line
+            for line in rendered
+            if f"ledger_tx_id={ledger_id}" in line
+            and ("purchase_committed" in line or "sip_instalment_committed" in line)
+        ]
+        assert len(lines) == 1
+        for key, value in receipt["breakdown"].items():
+            assert f"{key}={value}" in lines[0]
