@@ -128,3 +128,31 @@ def test_direct_slot_replay_returns_original_receipt(services, credentials):
     assert first.status == "committed"
     assert repeated.status == "replayed"
     assert repeated.receipt.ledger_tx_id == first.receipt.ledger_tx_id
+
+
+def test_due_batch_skips_plan_blocked_by_cap_but_stops_for_outage(client, buyer_a, services):
+    services.clock = FixedClock(datetime(2027, 1, 30, 12, 0, tzinfo=UTC))
+    plans = []
+    for total, start in [("1000", "2027-01-30"), ("30", "2027-01-31")]:
+        preview = client.post(
+            "/sips/preview", headers=buyer_a,
+            json={"total_inr": total, "frequency": "daily", "start_date": start},
+        ).json()
+        created = client.post("/sips", headers=buyer_a, json={"proposal_id": preview["proposal_id"]})
+        assert created.status_code == 201
+        plans.append(created.json())
+    services.settings.max_purchase_inr = Decimal("500.00")
+    through = date(2027, 1, 31)
+    first = run_due(services, through_date=through)
+    assert (first.blocked, first.committed, first.reason_code) == (1, 1, "amount_above_maximum")
+    assert run_due(services, through_date=through).committed == 0
+    ledger = client.get(f"/sips/{plans[1]['sip_id']}/instalments", headers=buyer_a).json()
+    assert [item["ledger_tx_id"] for item in ledger["items"]] == list(first.receipt_ids)
+    blocked = client.get(f"/sips/{plans[0]['sip_id']}", headers=buyer_a).json()
+    assert blocked["next_run_date"] == "2027-01-30"
+
+    services.settings.simulate_price_outage = True
+    services.clock.advance(seconds=300)
+    stopped = run_due(services, through_date=date(2027, 2, 3))
+    assert (stopped.attempted, stopped.blocked, stopped.committed) == (2, 2, 0)
+    assert stopped.reason_code == "price_unavailable"

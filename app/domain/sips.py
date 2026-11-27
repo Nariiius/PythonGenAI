@@ -18,6 +18,7 @@ from .pricing import fetch_price
 from .serializers import sip_proposal_dict, sip_view_dict
 from .sip_schedule import next_occurrence, plan_schedule, resume_date
 from .types import (
+    AmountError,
     Caller,
     DomainError,
     Frequency,
@@ -432,8 +433,12 @@ def execute_slot(
         return SlotResult(
             "skipped", sip_id=sip_id, scheduled_date=scheduled_date, reason_code="slot_not_due"
         )
+    total = parse_amount(
+        row["total_inr"],
+        minimum=services.settings.min_purchase_inr,
+        maximum=services.settings.max_purchase_inr,
+    )
     snapshot = fetch_price(services, purpose="transaction", request_id=stamp_id)
-    total = Decimal(row["total_inr"])
     breakdown = calculate_purchase(
         total, snapshot.price_inr_per_gram, maximum=services.settings.max_purchase_inr
     )
@@ -535,25 +540,46 @@ def run_due(services, *, through_date: date | None = None, limit: int = 50) -> R
     through = through_date or today_ist(services.clock.now())
     attempted = committed = replayed = skipped = blocked = 0
     receipt_ids: list[str] = []
+    blocked_plans: list[str] = []
     reason = None
     while attempted < limit:
+        placeholders = ",".join("?" for _ in blocked_plans)
         conn = services.connect()
         try:
             row = conn.execute(
-                "SELECT sip_id,next_run_date FROM sips WHERE status='active' AND next_run_date<=? ORDER BY next_run_date,sip_id LIMIT 1",
-                (through.isoformat(),),
+                f"""SELECT sip_id,owner_user_id,next_run_date FROM sips
+                    WHERE status='active' AND next_run_date<=?
+                      AND sip_id NOT IN ({placeholders})
+                    ORDER BY next_run_date,sip_id LIMIT 1""",
+                (through.isoformat(), *blocked_plans),
             ).fetchone()
         finally:
             conn.close()
         if row is None:
             break
         attempted += 1
+        request_id = str(uuid.uuid4())
         try:
-            result = execute_slot(services, row["sip_id"], date.fromisoformat(row["next_run_date"]))
+            result = execute_slot(
+                services, row["sip_id"], date.fromisoformat(row["next_run_date"]),
+                request_id=request_id,
+            )
         except DomainError as exc:
             blocked += 1
             reason = exc.code
-            break
+            services.logger.emit(
+                "sip_instalment_blocked",
+                request_id=request_id,
+                user_id=row["owner_user_id"],
+                sip_id=row["sip_id"],
+                scheduled_date=row["next_run_date"],
+                status="blocked",
+                error_code=exc.code,
+            )
+            if not isinstance(exc, AmountError) or exc.status != 422:
+                break
+            blocked_plans.append(row["sip_id"])
+            continue
         if result.status == "committed":
             committed += 1
             receipt_ids.append(result.receipt.ledger_tx_id)
