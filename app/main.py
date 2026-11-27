@@ -1,28 +1,65 @@
-"""Application factory.
-
-The full service container is added incrementally; the first unit exposes a
-liveness probe so the scaffold is runnable and testable on its own.
-"""
+"""Application factory and lifespan wiring."""
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 
+from .api.errors import domain_error_handler, unhandled_error_handler, validation_error_handler
+from .api.middleware import RequestContextMiddleware
+from .api.system import router as system_router
 from .config import Settings
+from .domain.types import DomainError
+from .infra.audit import drain_outbox
+from .services import AppServices, build_services
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    resolved = settings or Settings()
+def create_app(
+    settings: Settings | None = None,
+    *,
+    services: AppServices | None = None,
+) -> FastAPI:
+    container = services or build_services(settings or Settings())
+    resolved = container.settings
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        container.logger.emit(
+            "app_started",
+            request_id="startup",
+            user_id=None,
+            schema_version=resolved.schema_version,
+            release_version=resolved.release_version,
+            source_version=resolved.source_version,
+        )
+        try:
+            drain_outbox(container)
+        except Exception:
+            container.logger.emit(
+                "audit_drain_failed",
+                request_id="startup",
+                user_id=None,
+                status="retry_pending",
+                error_code="audit_export_failed",
+            )
+        yield
+        container.logger.emit("app_stopped", request_id="shutdown", user_id=None)
+        container.logger.close()
+
     app = FastAPI(
         title="Simplify Gold Demo",
         version=resolved.release_version,
         docs_url=None,
         redoc_url=None,
+        lifespan=lifespan,
     )
     app.state.settings = resolved
-
-    @app.get("/healthz", tags=["system"])
-    def liveness() -> dict[str, str]:
-        return {"status": "ok"}
-
+    app.state.services = container
+    app.add_middleware(RequestContextMiddleware, services=container)
+    app.add_exception_handler(DomainError, domain_error_handler)
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
+    app.add_exception_handler(Exception, unhandled_error_handler)
+    app.include_router(system_router)
     return app

@@ -1,0 +1,68 @@
+"""Application service container.
+
+Built once per process.  Tests replace the price provider, embedder and object
+store with fakes through this object.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .config import Settings
+from .domain.clock import Clock, SystemClock
+from .infra.auth import load_or_create_secret, seed_demo_callers
+from .infra.db import initialize_db, migrate, open_db
+from .infra.logging import EventLogger
+
+MIGRATIONS_DIR = Path(__file__).resolve().parent / "infra" / "migrations"
+
+
+@dataclass
+class AppServices:
+    settings: Settings
+    clock: Clock
+    logger: EventLogger
+    connect: Callable[[], sqlite3.Connection]
+    secret: bytes
+    price_provider: Any = None
+    embedder: Any = None
+    objects: Any = None
+    migrations_dir: Path = MIGRATIONS_DIR
+    extras: dict[str, Any] = field(default_factory=dict)
+
+    def emit(self, event_type: str, **kwargs: Any) -> dict[str, Any]:
+        return self.logger.emit(event_type, **kwargs)
+
+
+def build_services(
+    settings: Settings,
+    *,
+    clock: Clock | None = None,
+    price_provider: Any = None,
+    embedder: Any = None,
+    objects: Any = None,
+) -> AppServices:
+    settings.ensure_directories()
+    initialize_db(settings.resolved_db_path)
+
+    def connect() -> sqlite3.Connection:
+        return open_db(settings.resolved_db_path)
+
+    migrate(connect, MIGRATIONS_DIR)
+    seed_demo_callers(connect, settings.resolved_secrets_dir)
+    logger = EventLogger(settings.log_path)
+    services = AppServices(
+        settings=settings,
+        clock=clock or SystemClock(),
+        logger=logger,
+        connect=connect,
+        secret=load_or_create_secret(settings.resolved_secrets_dir),
+        price_provider=price_provider,
+        embedder=embedder,
+        objects=objects,
+    )
+    return services
