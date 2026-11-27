@@ -18,6 +18,7 @@ _INTENTS = {
     "buy_intent",
     "sip_intent",
     "sip_pause",
+    "sip_resume",
     "sip_cancel",
     "support",
     "tax_or_finance_oob",

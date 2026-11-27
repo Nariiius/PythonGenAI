@@ -1,6 +1,6 @@
 from app.agent.replies import draft_reply
-from app.agent.router import route_message
-from app.domain.types import Caller
+from app.agent.router import RouteDecision, route_message
+from app.domain.types import Caller, Frequency, Intent, Language, SipRequest
 
 
 def _caller(services):
@@ -66,3 +66,59 @@ def test_hinglish_response_keeps_hinglish_register(services):
     draft = draft_reply(services, _caller(services), route_message(message), message)
     assert "GST" in draft.reply
     assert "SEBI-regulated nahi" in draft.reply
+
+
+def test_sip_resume_draft_offers_paused_plan_and_handles_none(services):
+    from datetime import date
+    from decimal import Decimal
+
+    from app.domain.idempotency import build_intent
+    from app.domain.sips import confirm_sip, store_sip_proposal, transition_sip
+    from app.infra.db import write_tx
+
+    caller = _caller(services)
+    decision = RouteDecision(Intent.SIP_RESUME, Language.EN)
+    empty = draft_reply(services, caller, decision, "resume my sip")
+    assert empty.actions == () and "no paused SIPs" in empty.reply
+
+    now = services.clock.now()
+    with write_tx(services.connect) as conn:
+        proposal = store_sip_proposal(
+            conn,
+            services,
+            caller,
+            SipRequest(Decimal("200"), Frequency.WEEKLY, date(2026, 12, 1), None),
+            now=now,
+            request_id="req-p",
+        )
+    sip_intent = build_intent(
+        caller,
+        "sip.confirm",
+        "sip-res-1",
+        {"proposal_id": proposal["proposal_id"]},
+        "fallback",
+        secret=services.secret,
+    )
+    created, _ = confirm_sip(
+        services, caller, proposal["proposal_id"], sip_intent, request_id="req-c"
+    )
+    pause_intent = build_intent(
+        caller,
+        "sip.pause",
+        "sip-res-2",
+        {"sip_id": created["sip_id"], "action": "pause", "expected_version": created["version"]},
+        "fallback2",
+        secret=services.secret,
+    )
+    paused, _ = transition_sip(
+        services,
+        caller,
+        created["sip_id"],
+        "pause",
+        created["version"],
+        pause_intent,
+        request_id="req-z",
+    )
+    ready = draft_reply(services, caller, decision, "resume my sip")
+    assert [a.kind for a in ready.actions] == ["resume_sip"]
+    assert ready.actions[0].expected_version == paused["version"]

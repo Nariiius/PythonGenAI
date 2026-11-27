@@ -25,6 +25,7 @@ class Intent(StrEnum):
     BUY_INTENT = "buy_intent"
     SIP_INTENT = "sip_intent"
     SIP_PAUSE = "sip_pause"
+    SIP_RESUME = "sip_resume"
     SIP_CANCEL = "sip_cancel"
     SUPPORT = "support"
     TAX_OR_FINANCE_OOB = "tax_or_finance_oob"
