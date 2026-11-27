@@ -18,9 +18,12 @@ Run the end-to-end smoke flow and the full suite:
 make verify
 make test
 make lint
+make web-test
 ```
 
 `make verify` can be repeated. It checks readiness, a keyless chat response, encrypted upload/download/delete against SeaweedFS, a purchase and replay, three daily SIP instalments, a fail-closed stale-price outage, and a logs-only user trace. Each run uses synthetic data in a separate Compose project with its own volumes and removes the project after verification.
+
+`make web-test` runs the dashboard script tests with a local Node.js install. The same tests also run inside `pytest` when `node` is on the path, and are reported as skipped in the Docker `checks` image, which has no Node.js.
 
 Useful operations:
 
