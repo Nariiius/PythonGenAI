@@ -187,8 +187,8 @@ def preview_purchase(
         return apply_replay(stored.payload), True
 
     terms = prepare_purchase(services, total, request_id=request_id)
-    now = services.clock.now()
     with write_tx(services.connect) as conn:
+        now = services.clock.now()
         stored = find_replay(conn, intent, now)
         if stored is not None:
             services.logger.emit(
@@ -205,7 +205,9 @@ def preview_purchase(
         terms = replace(terms, price=locked)
         proposal = _insert_proposal(conn, services, caller, terms, request_id=request_id)
         payload = proposal_dict(proposal)
-        expires_at = None if intent.explicit else now + timedelta(seconds=60)
+        expires_at = (
+            None if intent.explicit else min(terms.expires_at, now + timedelta(seconds=60))
+        )
         save_result(conn, intent, payload, now, http_status=201, expires_at=expires_at)
     services.logger.emit(
         "proposal_created",

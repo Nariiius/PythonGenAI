@@ -182,3 +182,33 @@ def test_financial_write_checks_freshness_after_lock(client, buyer_a, services, 
         assert client.post(resource, headers=buyer_a, json=approved).status_code == 200
     with services.connect() as conn:
         assert conn.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == (kind == "purchase")
+
+
+def test_headerless_preview_stops_replaying_at_quote_expiry(client, buyer_a, services):
+    services.clock = _clock()
+    services.settings.price_ttl_seconds = 5
+    body = {"total_inr": "500"}
+    first = client.post("/purchases/preview", headers=buyer_a, json=body)
+    assert first.status_code == 201
+    services.clock.advance(seconds=5)
+    replacement = client.post("/purchases/preview", headers=buyer_a, json=body)
+    assert replacement.status_code == 201
+    assert replacement.json()["proposal_id"] != first.json()["proposal_id"]
+    _set_flag(services, True)
+    services.clock.advance(seconds=4)
+    cached = client.post("/purchases/preview", headers=buyer_a, json={"total_inr": "600"})
+    assert cached.json()["price"]["price_source"] == "cache_within_lock"
+    services.clock.advance(seconds=1)
+    expired = client.post("/purchases/preview", headers=buyer_a, json={"total_inr": "600"})
+    assert expired.status_code == 503
+
+
+def test_keyed_preview_preserves_expired_original(client, buyer_a, services):
+    services.clock = _clock()
+    headers = {**buyer_a, "Idempotency-Key": "historical-quote"}
+    body = {"total_inr": "500"}
+    first = client.post("/purchases/preview", headers=headers, json=body)
+    services.clock.advance(seconds=301)
+    replay = client.post("/purchases/preview", headers=headers, json=body)
+    assert replay.status_code == 200
+    assert replay.json()["proposal_id"] == first.json()["proposal_id"]
