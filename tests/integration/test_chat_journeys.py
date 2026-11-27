@@ -102,3 +102,12 @@ def test_restate_a_comparison_in_hinglish_without_a_model(client, buyer_a):
     translated = chat(client, buyer_a, "in Hinglish please")
     assert "FD ka interest" in translated["reply"] and "Gold" in translated["reply"]
     assert translated["actions"] == []
+
+
+def test_choosing_between_budgets_leads_to_a_quote(client, buyer_a, db):
+    chat(client, buyer_a, "Buy gold worth 200")
+    choose = chat(client, buyer_a, "Would you use 200 or 300?")
+    assert choose["outcome"] == "clarification" and choose["actions"] == []
+    chosen = chat(client, buyer_a, "300 please")
+    assert chosen["quote"]["total_inr"] == "300.00" and chosen["actions"] == []
+    assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 1

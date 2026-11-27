@@ -112,6 +112,13 @@ def amend_decision(decision: RouteDecision, text: str, proposal: dict | None) ->
     ):
         return decision
     normalized = normalize_text(text)
+    alternatives = re.fullmatch(
+        r"(?:would you (?:use|choose)|should i (?:use|choose|spend)|how about|what about) "
+        r"(.+?) or (.+?)\??",
+        normalized,
+    )
+    if alternatives and all(standalone_rupees(part) is not None for part in alternatives.groups()):
+        return replace(decision, intent=Intent.CLARIFY, note="compare_budgets")
     if proposal.get("breakdown") and _QUOTE_TAX.fullmatch(normalized):
         return replace(decision, intent=Intent.GOLD_QA, note="quote_tax")
     match = _AMEND.match(normalized)
@@ -309,7 +316,7 @@ def resolve_choice(decision: RouteDecision, text: str, previous: dict) -> RouteD
     _, intent, cadence = selected
     if previous["kind"] == "amount_reply":
         intent = Intent(previous["intent"])
-        if cadence and intent == Intent.BUY_INTENT:
+        if cadence and intent != Intent.SIP_INTENT:
             return decision
         amount = standalone_rupees(
             re.sub(r" (?:daily|weekly|monthly)$", "", normalize_text(text).strip(".! "))
@@ -339,6 +346,8 @@ def resolve_choice(decision: RouteDecision, text: str, previous: dict) -> RouteD
 
 
 def next_choice(settings, decision: RouteDecision) -> dict | None:
+    if decision.note == "compare_budgets":
+        return {"kind": "amount_reply", "intent": Intent.PRICE_QUOTE, "language": decision.language}
     if decision.amount is None and decision.intent in {Intent.BUY_INTENT, Intent.SIP_INTENT}:
         return {
             "kind": "amount_reply",

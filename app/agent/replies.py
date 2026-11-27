@@ -104,6 +104,15 @@ def draft_reply(
             reason_code=decision.security_event,
         )
 
+    if decision.note == "compare_budgets":
+        return DraftTurn(
+            "Dono amounts ke liye gold aur GST dekh sakte hain. Pehle kis amount ka quote dikhaun?"
+            if hinglish
+            else "I can show you the gold and GST for either budget. Which amount would you like to see first?",
+            decision.intent,
+            decision.language,
+            "clarification",
+        )
     if decision.note == "ledger_help":
         return DraftTurn(
             "Your Account mein Ledger kholiye. Refresh karne par confirmed purchases aur SIP instalments dikhenge."
