@@ -215,3 +215,30 @@ test("a demo user name is sent as X-Demo-User and never as a bearer token", asyn
   await screen.connect("not-a-demo-user");
   assert.deepEqual(seen.at(-1), { demo: null, auth: "Bearer not-a-demo-user" });
 });
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("the page connects itself as buyer_a when open demo mode is on", async () => {
+  const seen = [];
+  const screen = loadDashboard((url, options) => {
+    seen.push({ url, demo: options.headers.get("X-Demo-User") });
+    if (url === "/me") return json({ user_id: "a", role: "buyer" });
+    return json({ items: [] });
+  });
+  await settle();
+  assert.deepEqual(seen[0], { url: "/me", demo: "buyer_a" });
+  assert.equal(screen.id("connection").textContent, "Connected as buyer_a");
+  assert.equal(screen.id("send").disabled, false);
+  assert.equal(screen.id("message").disabled, false);
+});
+
+test("without open demo mode the page says how to connect instead of staying silent", async () => {
+  const screen = loadDashboard(() => json({ error: { message: "A valid token is required" } }, 401));
+  await settle();
+  assert.equal(screen.id("send").disabled, true);
+  assert.equal(screen.id("connection").textContent, "Not connected");
+  assert.match(screen.id("messages").textContent, /Paste a buyer token above and press Connect/);
+  screen.id("messages").replaceChildren();
+  await screen.connect("");
+  assert.match(screen.id("messages").textContent, /Paste a buyer token above and press Connect/);
+});

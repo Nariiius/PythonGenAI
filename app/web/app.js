@@ -207,9 +207,10 @@ async function refreshAccount(session = sessionGeneration) {
   }
 }
 
-byId("connect").addEventListener("click", async () => {
-  const candidate = byId("token").value.trim();
-  if (!candidate) return;
+const CONNECT_HINT = "Not connected yet. Paste a buyer token above and press Connect, "
+  + "or type buyer_a if open demo mode is on.";
+
+async function connectAs(candidate, { automatic = false } = {}) {
   const session = resetAccount();
   bearerToken = candidate;
   byId("connection").textContent = "Connecting…";
@@ -218,14 +219,16 @@ byId("connect").addEventListener("click", async () => {
     const identity = await api("/me");
     if (session !== sessionGeneration) return;
     userId = identity.user_id;
-    byId("connection").textContent = `Connected as ${identity.role}`;
+    byId("connection").textContent = DEMO_USERS.has(candidate)
+      ? `Connected as ${candidate}`
+      : `Connected as ${identity.role}`;
     byId("send").disabled = false;
     byId("message").disabled = false;
     byId("refresh").disabled = false;
   } catch (error) {
     if (session === sessionGeneration) {
       resetAccount();
-      addLine("error", error.message);
+      addLine(automatic ? "assistant" : "error", automatic ? CONNECT_HINT : error.message);
     }
     return;
   }
@@ -234,6 +237,15 @@ byId("connect").addEventListener("click", async () => {
   } catch (error) {
     if (session === sessionGeneration) addLine("error", error.message);
   }
+}
+
+byId("connect").addEventListener("click", async () => {
+  const candidate = byId("token").value.trim();
+  if (!candidate) {
+    addLine("error", CONNECT_HINT);
+    return;
+  }
+  await connectAs(candidate);
 });
 
 byId("disconnect").addEventListener("click", resetAccount);
@@ -284,3 +296,6 @@ byId("chat-form").addEventListener("submit", async (event) => {
     }
   }
 });
+
+// Open demo mode needs no token, so start connected as the first demo buyer when possible.
+connectAs("buyer_a", { automatic: true });
