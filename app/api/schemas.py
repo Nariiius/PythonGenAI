@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -51,3 +52,21 @@ class DocumentUploadRequest(StrictModel):
     title: str = Field(min_length=1, max_length=120)
     text: str = Field(min_length=1, max_length=32_768)
     synthetic: bool = False
+
+
+class SupportTicketRequest(StrictModel):
+    category: Literal["question", "purchase", "sip", "account"]
+    turn_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class TicketResolutionRequest(StrictModel):
+    resolution: Literal["answered", "closed"]
+
+
+class FeedbackRequest(StrictModel):
+    turn_id: str = Field(min_length=1, max_length=64)
+    rating: Literal["helpful", "unhelpful"]
+
+
+class WritePauseRequest(StrictModel):
+    paused: bool

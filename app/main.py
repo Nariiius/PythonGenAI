@@ -16,8 +16,10 @@ from .api.errors import domain_error_handler, unhandled_error_handler, validatio
 from .api.gold import router as gold_router
 from .api.memory import router as memory_router
 from .api.middleware import RequestContextMiddleware
+from .api.operations import router as operations_router
 from .api.privacy import router as privacy_router
 from .api.sips import router as sips_router
+from .api.support import router as support_router
 from .api.system import router as system_router
 from .config import Settings
 from .domain.types import DomainError
@@ -83,5 +85,7 @@ def create_app(
     app.include_router(memory_router)
     app.include_router(privacy_router)
     app.include_router(documents_router)
+    app.include_router(support_router)
+    app.include_router(operations_router)
     app.include_router(sips_router)
     return app
