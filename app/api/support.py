@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 
 from ..domain.idempotency import build_intent, canonical_json
 from ..domain.types import Caller
+from ..infra.feedback import list_feedback, save_feedback
 from ..infra.support import get_ticket, list_operator_tickets, list_tickets, open_ticket
 from ..infra.support_resolution import resolve_ticket
 from ..services import AppServices
@@ -19,9 +20,50 @@ from .deps import (
     require_buyer,
     require_operator,
 )
-from .schemas import SupportTicketRequest, TicketResolutionRequest
+from .schemas import FeedbackRequest, SupportTicketRequest, TicketResolutionRequest
 
 router = APIRouter(tags=["support"])
+
+
+@router.post("/feedback")
+def rate_turn(
+    body: FeedbackRequest,
+    caller: Caller = Depends(require_buyer),
+    services: AppServices = Depends(get_services),
+    idempotency_key: str | None = Depends(get_idempotency_key),
+    request_id: str = Depends(get_request_id),
+) -> JSONResponse:
+    payload = {"turn_id": body.turn_id, "rating": body.rating}
+    intent = build_intent(
+        caller,
+        "support.save_feedback",
+        idempotency_key,
+        payload,
+        f"support.save_feedback:{canonical_json(payload)}",
+        secret=services.secret,
+        scope_kind="turn_feedback",
+        scope_id=body.turn_id,
+    )
+    result, replayed = save_feedback(
+        services,
+        caller,
+        body.turn_id,
+        body.rating,
+        intent,
+        request_id=request_id,
+    )
+    result["idempotent_replay"] = replayed
+    return JSONResponse(status_code=200, content=result)
+
+
+@router.get("/operator/feedback")
+def operator_feedback(
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100_000),
+    _operator: Caller = Depends(require_operator),
+    services: AppServices = Depends(get_services),
+) -> dict:
+    return list_feedback(services, limit=limit, offset=offset)
 
 
 @router.post("/support/tickets")

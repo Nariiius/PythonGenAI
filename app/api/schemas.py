@@ -61,3 +61,8 @@ class SupportTicketRequest(StrictModel):
 
 class TicketResolutionRequest(StrictModel):
     resolution: Literal["answered", "closed"]
+
+
+class FeedbackRequest(StrictModel):
+    turn_id: str = Field(min_length=1, max_length=64)
+    rating: Literal["helpful", "unhelpful"]
