@@ -50,15 +50,11 @@ def set_write_pause(
             request_id=request_id,
             user_id=operator.user_id,
             occurred_at=now,
-            fields={"paused": paused, "version": version, "actor_user_id": operator.user_id},
+            fields={
+                "paused": paused,
+                "version": version,
+                "actor_user_id": operator.user_id,
+                "status": "paused" if paused else "resumed",
+            },
         )
-    services.logger.emit(
-        "financial_write_paused",
-        request_id=request_id,
-        user_id=operator.user_id,
-        actor_user_id=operator.user_id,
-        paused=paused,
-        version=version,
-        status="paused" if paused else "resumed",
-    )
     return payload, False

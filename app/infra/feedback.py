@@ -52,16 +52,8 @@ def save_feedback(
             request_id=request_id,
             user_id=caller.user_id,
             occurred_at=now,
-            fields={"turn_id": turn_id, "rating": rating},
+            fields={"turn_id": turn_id, "rating": rating, "status": "saved"},
         )
-    services.logger.emit(
-        "feedback_saved",
-        request_id=request_id,
-        user_id=caller.user_id,
-        turn_id=turn_id,
-        rating=rating,
-        status="saved",
-    )
     return payload, False
 
 

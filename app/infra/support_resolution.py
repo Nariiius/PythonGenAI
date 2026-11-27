@@ -63,17 +63,8 @@ def resolve_ticket(
                 fields={
                     "ticket_id": ticket_id,
                     "resolution": resolution,
+                    "status": "resolved",
                     "actor_user_id": operator.user_id,
                 },
             )
-    if row["status"] != "resolved":
-        services.logger.emit(
-            "support_resolved",
-            request_id=request_id,
-            user_id=row["owner_user_id"],
-            actor_user_id=operator.user_id,
-            ticket_id=ticket_id,
-            resolution=resolution,
-            status="resolved",
-        )
     return payload, False

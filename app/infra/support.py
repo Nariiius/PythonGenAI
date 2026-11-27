@@ -111,14 +111,6 @@ def open_ticket(
             occurred_at=now,
             fields={"ticket_id": ticket_id, "category": category, "status": "pending"},
         )
-    services.logger.emit(
-        "support_opened",
-        request_id=request_id,
-        user_id=caller.user_id,
-        ticket_id=ticket_id,
-        category=category,
-        status="pending",
-    )
     return payload, False
 
 
