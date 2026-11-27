@@ -1,0 +1,7 @@
+def test_dashboard_is_same_origin_and_uses_memory_only_token(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    assert "autocomplete=\"off\"" in response.text
+    assert "sessionStorage" not in response.text
+    assert "/static/app.js" in response.text

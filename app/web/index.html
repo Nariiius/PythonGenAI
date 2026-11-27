@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Simplify Gold Demo</title>
+    <link rel="stylesheet" href="/static/style.css">
+  </head>
+  <body>
+    <main class="shell">
+      <header>
+        <p class="eyebrow">SIMPLIFY MONEY · REVIEWER DEMO</p>
+        <h1>Gold, with a clear next step.</h1>
+        <p class="muted">Offline assistant · simulated transactions · explicit confirmation</p>
+      </header>
+      <section class="connect" aria-label="Demo connection">
+        <label for="token">Demo bearer token</label>
+        <input id="token" type="password" autocomplete="off" placeholder="Paste buyer token">
+        <button id="connect" type="button">Connect</button>
+        <span id="connection" role="status">Not connected</span>
+      </section>
+      <section class="workspace">
+        <section class="panel conversation" aria-label="Assistant conversation">
+          <div id="messages" class="messages" aria-live="polite"></div>
+          <form id="chat-form">
+            <label class="sr-only" for="message">Your message</label>
+            <input id="message" maxlength="1000" placeholder="Ask about gold, get a quote, or plan a SIP">
+            <button type="submit">Send</button>
+          </form>
+        </section>
+        <aside class="panel account">
+          <div class="section-head">
+            <div><p class="eyebrow">YOUR ACCOUNT</p><h2>Ledger</h2></div>
+            <button id="refresh" type="button" class="quiet">Refresh</button>
+          </div>
+          <div id="ledger" class="ledger muted">Connect to load your activity.</div>
+          <div class="section-head sips-head"><div><p class="eyebrow">AUTOMATIC SAVING</p><h2>SIPs</h2></div></div>
+          <div id="sips" class="ledger muted">No SIPs loaded.</div>
+        </aside>
+      </section>
+      <p class="disclosure">Digital gold is not SEBI-regulated. This demo does not provide personalized investment advice.</p>
+    </main>
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>
