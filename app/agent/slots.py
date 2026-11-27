@@ -120,11 +120,14 @@ def amount_slot(text: str, *, schedule: bool = False) -> Decimal | None:
 
 def frequency_slot(text: str) -> Frequency | None:
     normalized = normalize_text(text)
-    if any(word in normalized for word in ("daily", "every day", "roz")):
+    if any(word in normalized for word in ("daily", "every day", "roz", "har din", "rozana")):
         return Frequency.DAILY
-    if any(word in normalized for word in ("weekly", "every week", "hafta")):
+    if any(word in normalized for word in ("weekly", "every week", "hafta", "hafte")):
         return Frequency.WEEKLY
-    if any(word in normalized for word in ("monthly", "every month", "mahina", "month")):
+    if any(
+        word in normalized
+        for word in ("monthly", "every month", "mahina", "mahine", "maheene", "month")
+    ):
         return Frequency.MONTHLY
     return None
 

@@ -41,6 +41,11 @@ _BARE_CONFIRMATION = {
     "haan kar do": True, "confirm kar do": True,
 }  # fmt: skip
 _CLAUSE_SPLIT = re.compile(r"[,;](?![0-9])|[!?]|\b(?:and|but|aur)\b")
+_RECURRING = re.compile(
+    r"\b(?:every|each)\s+(?:day|week|month)\b|\b(?:daily|weekly|monthly)\b|"
+    r"\bhar\s+(?:din|hafte|mahine|maheene)\b|\broz\b"
+)
+_SAVING_VERB = re.compile(r"\b(?:invest\w*|save|saving|put|add|lagana|lagao|bachat|dalna|daalna)\b")
 _NEGATED = re.compile(r"\b(?:no|not|never|don['’]t|mat|nahi|nahin)\b|नहीं|मत")
 
 
@@ -137,6 +142,18 @@ def route_message(text: str) -> RouteDecision:
             Intent.SIP_INTENT, language, amount_slot(text, schedule=True), frequency_slot(text)
         )
     amount = amount_slot(text)
+    if (
+        amount is not None
+        and _RECURRING.search(normalized)
+        and (_SAVING_VERB.search(normalized) or _PURCHASE_VERB.search(normalized))
+        and (_GOLD.search(normalized) or _SAVING_VERB.search(normalized))
+        and not _NEGATED.search(normalized)
+        and not _QUESTION.search(normalized)
+        and not normalized.startswith(("should ", "can ", "would ", "could ", "if ", "is ", "how "))
+    ):
+        return RouteDecision(
+            Intent.SIP_INTENT, language, amount_slot(text, schedule=True), frequency_slot(text)
+        )
     wants_to_buy = (
         amount is not None
         and bool(_HINGLISH_WANT.search(normalized))

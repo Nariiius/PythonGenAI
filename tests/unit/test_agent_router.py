@@ -152,3 +152,34 @@ def test_sip_and_purchase_in_one_message_ask_which_to_start(message):
 )
 def test_single_requests_are_not_mistaken_for_mixed_or_confirmations(message):
     assert route_message(message).note is None
+
+
+@pytest.mark.parametrize(
+    ("message", "amount", "frequency"),
+    [
+        ("I want to save 500 rupees every month in gold", 500, "monthly"),
+        ("invest 1000 weekly in gold", 1000, "weekly"),
+        ("put 100 rupees into gold every day", 100, "daily"),
+        ("har mahine 500 ka sona lagana hai", 500, "monthly"),
+        ("roz 50 rupay ka gold dalna hai", 50, "daily"),
+    ],
+)
+def test_recurring_investing_without_the_word_sip_is_a_sip_request(message, amount, frequency):
+    decision = route_message(message)
+    assert decision.intent == Intent.SIP_INTENT
+    assert decision.amount == amount
+    assert decision.frequency.value == frequency
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "I bought gold last month for 500",
+        "should I invest 500 monthly in gold?",
+        "is it good to save 500 every month in gold?",
+        "don't invest 500 every month in gold",
+        "gold went up 5 percent daily last week",
+    ],
+)
+def test_recurring_words_alone_or_questions_do_not_make_a_sip(message):
+    assert route_message(message).intent != Intent.SIP_INTENT
