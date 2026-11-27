@@ -1,0 +1,130 @@
+from datetime import UTC, date, datetime
+from decimal import Decimal
+
+from app.domain.clock import FixedClock
+from app.domain.sips import execute_slot, run_due
+
+
+def test_monthly_day_31_sip_executes_each_due_slot_once(client, buyer_a, services):
+    services.clock = FixedClock(datetime(2027, 1, 30, 12, 0, tzinfo=UTC))
+    preview = client.post(
+        "/sips/preview",
+        headers={**buyer_a, "Idempotency-Key": "sip-preview-31"},
+        json={"total_inr": "500.00", "frequency": "monthly", "anchor_day": 31},
+    )
+    assert preview.status_code == 201
+    proposal = preview.json()
+    assert proposal["next_dates"] == ["2027-01-31", "2027-02-28", "2027-03-31"]
+
+    confirmed = client.post(
+        "/sips",
+        headers={**buyer_a, "Idempotency-Key": "sip-confirm-31"},
+        json={"proposal_id": proposal["proposal_id"]},
+    )
+    assert confirmed.status_code == 201
+    sip_id = confirmed.json()["sip_id"]
+
+    summary = run_due(services, through_date=date(2027, 3, 31))
+    assert summary.attempted == summary.committed == 3
+    assert summary.replayed == summary.skipped == summary.blocked == 0
+    assert summary.has_more is False
+
+    conn = services.connect()
+    try:
+        dates = [
+            row["scheduled_date"]
+            for row in conn.execute(
+                "SELECT scheduled_date FROM ledger WHERE sip_id=? ORDER BY scheduled_date",
+                (sip_id,),
+            )
+        ]
+    finally:
+        conn.close()
+    assert dates == ["2027-01-31", "2027-02-28", "2027-03-31"]
+    assert run_due(services, through_date=date(2027, 3, 31)).committed == 0
+
+
+def test_sip_lifecycle_uses_versions_and_rejects_cross_owner(client, buyer_a, buyer_b, services):
+    services.clock = FixedClock(datetime(2027, 1, 30, 12, 0, tzinfo=UTC))
+    preview = client.post(
+        "/sips/preview",
+        headers=buyer_a,
+        json={"total_inr": "50.00", "frequency": "monthly", "anchor_day": 31},
+    )
+    confirmed = client.post(
+        "/sips", headers=buyer_a, json={"proposal_id": preview.json()["proposal_id"]}
+    )
+    sip_id = confirmed.json()["sip_id"]
+
+    hidden = client.get(f"/sips/{sip_id}", headers=buyer_b)
+    assert hidden.status_code == 404
+
+    paused = client.post(f"/sips/{sip_id}/pause", headers=buyer_a, json={"expected_version": 1})
+    assert paused.status_code == 200
+    assert paused.json()["status"] == "paused"
+    assert paused.json()["version"] == 2
+
+    services.clock.advance(days=2)
+    resumed = client.post(
+        f"/sips/{sip_id}/resume",
+        headers={**buyer_a, "Idempotency-Key": "resume-2"},
+        json={"expected_version": 2},
+    )
+    assert resumed.status_code == 200
+    assert resumed.json()["status"] == "active"
+    assert resumed.json()["next_run_date"] == "2027-02-28"
+
+    stale = client.post(f"/sips/{sip_id}/cancel", headers=buyer_a, json={"expected_version": 2})
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "sip_version_conflict"
+
+    cancelled = client.post(f"/sips/{sip_id}/cancel", headers=buyer_a, json={"expected_version": 3})
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
+    assert cancelled.json()["next_run_date"] is None
+
+
+def test_direct_slot_replay_returns_original_receipt(services, credentials):
+    from app.domain.idempotency import build_intent
+    from app.domain.sips import confirm_sip, preview_sip
+    from app.domain.types import Caller, Frequency, SipRequest
+
+    services.clock = FixedClock(datetime(2027, 1, 30, 12, 0, tzinfo=UTC))
+    conn = services.connect()
+    try:
+        user = conn.execute("SELECT * FROM users WHERE role='buyer' LIMIT 1").fetchone()
+    finally:
+        conn.close()
+    caller = Caller(user["user_id"], user["tenant_id"], user["role"])
+    preview_intent = build_intent(
+        caller,
+        "sip.preview",
+        "direct-preview",
+        {"amount": "10.00"},
+        "unused",
+        secret=services.secret,
+    )
+    preview, _ = preview_sip(
+        services,
+        caller,
+        SipRequest(Decimal("10.00"), Frequency.DAILY),
+        preview_intent,
+        request_id="test",
+    )
+    confirm_intent = build_intent(
+        caller,
+        "sip.confirm",
+        "direct-confirm",
+        {"proposal_id": preview["proposal_id"]},
+        "unused",
+        secret=services.secret,
+    )
+    confirmed, _ = confirm_sip(
+        services, caller, preview["proposal_id"], confirm_intent, request_id="test"
+    )
+    day = date(2027, 1, 30)
+    first = execute_slot(services, confirmed["sip_id"], day)
+    repeated = execute_slot(services, confirmed["sip_id"], day)
+    assert first.status == "committed"
+    assert repeated.status == "replayed"
+    assert repeated.receipt.ledger_tx_id == first.receipt.ledger_tx_id
