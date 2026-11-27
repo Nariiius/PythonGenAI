@@ -1,3 +1,5 @@
+import json
+
 from app.agent.gemini import GeneratedText
 
 GROUNDED = (
@@ -13,10 +15,17 @@ class FakeGenerator:
         self.rephrase_text = rephrase
         self.answers = []
         self.rephrases = []
+        self.interprets = []
 
     def answer(self, **kwargs):
         self.answers.append(kwargs)
         return GeneratedText(self.answer_text, "gemini-test", 24, 18)
+
+    label = "other"
+
+    def interpret(self, **kwargs):
+        self.interprets.append(kwargs)
+        return GeneratedText(json.dumps({"intent": self.label}), "gemini-test")
 
     def rephrase(self, **kwargs):
         self.rephrases.append(kwargs)
@@ -54,23 +63,26 @@ def test_follow_up_the_router_cannot_place_continues_the_conversation(client, bu
     generator = FakeGenerator()
     services.text_generator = generator
     alone = chat(client, buyer_a, "why?")
-    assert alone["intent"] == "off_topic" and alone["outcome"] != "answered"
-    assert generator.answers == []
+    assert alone["intent"] == "off_topic" and alone["outcome"] == "declined"
+    assert generator.interprets[0]["previous_reply"] is None
     chat(client, buyer_a, "Is gold a good investment right now?")
+    generator.label = "gold_question"
     follow = chat(client, buyer_a, "why is that?")
     assert follow["model_mode"] == "model_assisted" and follow["intent"] == "gold_qa"
-    assert len(generator.answers) == 2
+    assert generator.interprets[-1]["previous_reply"].startswith(GROUNDED)
+    assert generator.answers[-1]["previous_reply"].startswith(GROUNDED)
 
 
-def test_clearly_out_of_scope_requests_are_declined_not_treated_as_follow_ups(
-    client, buyer_a, services
-):
-    generator = FakeGenerator(rephrase="That one is outside what I can do, but gold is my thing.")
+def test_unrelated_chat_stays_off_topic_even_in_a_gold_conversation(client, buyer_a, services):
+    generator = FakeGenerator(
+        answer="I can only help with gold, saving or this demo. Ask me about those."
+    )
     services.text_generator = generator
     chat(client, buyer_a, "Is gold a good investment right now?")
-    declined = chat(client, buyer_a, "Book me a cab to the airport")
-    assert (declined["intent"], declined["outcome"]) == ("off_topic", "declined")
-    assert len(generator.answers) == 1 and len(generator.rephrases) == 1
+    for message in ("what's the weather today?", "tell me a joke", "Book me a cab to the airport"):
+        turn = chat(client, buyer_a, message)
+        assert (turn["intent"], turn["outcome"]) == ("off_topic", "declined"), message
+        assert turn["reply"].startswith("I can only help with gold")
 
 
 def test_injection_after_a_gold_answer_is_still_refused_without_the_model(

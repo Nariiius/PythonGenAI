@@ -52,24 +52,15 @@ def _safe_message(intent: str, text: str) -> str:
 _KEEP_VERBATIM = {"confirmation_requires_button", "multiple_requests"}
 
 
-def _model_task(decision, draft: DraftTurn, previous: tuple[str, str] | None) -> str | None:
+def _model_task(decision, draft: DraftTurn) -> str | None:
     """Which model job, if any, may word this reply. Actions and private data never qualify."""
     if decision.document_query or draft.actions or draft.reason_code in _KEEP_VERBATIM:
         return None
-    if (
-        draft.intent == Intent.OFF_TOPIC
-        and decision.security_event is None
-        and decision.note != "out_of_scope"
-        and previous is not None
-        and previous[1] != Intent.OFF_TOPIC.value
-    ):
-        return "answer"  # a follow-up such as "why?" that the keyword router cannot place
     if draft.intent == Intent.GOLD_QA and draft.outcome == "answered":
         return "answer"
-    if draft.intent in {Intent.CLARIFY, Intent.OFF_TOPIC} and draft.outcome in {
-        "clarification",
-        "declined",
-    }:
+    if draft.intent == Intent.OFF_TOPIC and draft.outcome == "declined":
+        return "answer"  # the model declines in its own words; the labels stay off_topic
+    if draft.intent == Intent.CLARIFY and draft.outcome == "clarification":
         return "rephrase"
     return None
 
@@ -99,7 +90,7 @@ def _generate_conversational_reply(
     request_id: str,
     previous: tuple[str, str] | None = None,
 ) -> tuple[DraftTurn, str]:
-    task = _model_task(decision, draft, previous)
+    task = _model_task(decision, draft)
     if task is None:
         return draft, "offline"
     generator = services.text_generator
@@ -172,8 +163,6 @@ def _generate_conversational_reply(
         token_usage={"input": generated.input_tokens, "output": generated.output_tokens},
         status="completed",
     )
-    if task == "answer":
-        draft = replace(draft, intent=Intent.GOLD_QA, outcome="answered")
     return replace(draft, reply=text), "model_assisted"
 
 
@@ -447,7 +436,15 @@ def chat_turn(
     )
 
     initial = resolve_language(route_message(message), message, preferences)
-    initial = interpret_message(services, caller, message, initial, now=now, request_id=request_id)
+    initial = interpret_message(
+        services,
+        caller,
+        message,
+        initial,
+        now=now,
+        request_id=request_id,
+        previous_reply=last_reply[0] if last_reply else None,
+    )
     decision = resolve_choice(initial, message, previous)
     continued = decision != initial
     draft = draft_reply(

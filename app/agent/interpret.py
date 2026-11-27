@@ -22,6 +22,7 @@ _LABELS = {
     "quote": Intent.PRICE_QUOTE,
     "pause_sip": Intent.SIP_PAUSE,
     "cancel_sip": Intent.SIP_CANCEL,
+    "gold_question": Intent.GOLD_QA,
 }
 
 
@@ -36,7 +37,14 @@ def _eligible(decision: RouteDecision, message: str) -> bool:
 
 
 def interpret_message(
-    services, caller: Caller, message: str, decision: RouteDecision, *, now, request_id: str
+    services,
+    caller: Caller,
+    message: str,
+    decision: RouteDecision,
+    *,
+    now,
+    request_id: str,
+    previous_reply: str | None = None,
 ) -> RouteDecision:
     generator = services.text_generator
     if generator is None or not _eligible(decision, message):
@@ -53,7 +61,9 @@ def interpret_message(
         )
         if not budget.allowed:
             return decision
-        parsed = json.loads(generator.interpret(message=message).text)
+        parsed = json.loads(
+            generator.interpret(message=message, previous_reply=previous_reply).text
+        )
         intent = _LABELS.get(parsed.get("intent")) if isinstance(parsed, dict) else None
     except Exception:
         services.logger.emit(
@@ -66,7 +76,7 @@ def interpret_message(
             error_code="model_unavailable",
         )
         return decision
-    if intent is None:
+    if intent is None or (intent == Intent.GOLD_QA and decision.intent != Intent.OFF_TOPIC):
         return decision
     frequency = None
     if intent == Intent.SIP_INTENT:
