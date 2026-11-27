@@ -6,10 +6,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY pyproject.toml ./
+COPY requirements.lock ./
 COPY app ./app
 COPY scripts ./scripts
-RUN python -m pip install --no-cache-dir '.[dev]'
+RUN python -m pip install --no-cache-dir -r requirements.lock
 COPY tests ./tests
 
 RUN useradd --create-home --uid 10001 appuser \
