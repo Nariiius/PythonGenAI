@@ -216,14 +216,6 @@ def preview_purchase(
         )
         expires_at = None if intent.explicit else min(terms.expires_at, now + timedelta(seconds=60))
         save_result(conn, intent, payload, now, http_status=201, expires_at=expires_at)
-    services.logger.emit(
-        "proposal_created",
-        request_id=request_id,
-        user_id=caller.user_id,
-        proposal_id=payload["proposal_id"],
-        price_source=payload["price"]["price_source"],
-        price_inr_per_gram=payload["price"]["price_inr_per_gram"],
-    )
     return payload, False
 
 
@@ -412,16 +404,6 @@ def confirm_purchase(
             save_result(conn, intent, payload, now, http_status=201)
         return apply_replay(payload), True
 
-    services.logger.emit(
-        "purchase_committed",
-        request_id=request_id,
-        user_id=caller.user_id,
-        proposal_id=proposal_id,
-        ledger_tx_id=receipt.ledger_tx_id,
-        price_source=receipt.price_source,
-        price_inr_per_gram=format(receipt.buy_price_per_gram, ".2f"),
-        status="committed",
-    )
     return payload, False
 
 

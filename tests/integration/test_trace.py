@@ -159,3 +159,36 @@ def test_audit_jsonl_preserves_exact_receipt_breakdowns(client, buyer_a, service
         assert len(lines) == 1
         for key, value in receipt["breakdown"].items():
             assert f"{key}={value}" in lines[0]
+
+
+def test_running_app_exports_one_logical_receipt_without_manual_flush(client, buyer_a, services):
+    from time import monotonic, sleep
+
+    from app.infra.audit import drain_outbox
+    from app.infra.db import write_tx
+
+    preview = client.post("/purchases/preview", headers=buyer_a, json={"total_inr": "500"}).json()
+    receipt = client.post(
+        "/purchases", headers=buyer_a, json={"proposal_id": preview["proposal_id"]}
+    ).json()
+    user = client.get("/me", headers=buyer_a).json()["user_id"]
+
+    def purchase_events():
+        return [
+            event.data
+            for event in load_events(services.settings.log_path, user)
+            if event.data.get("ledger_tx_id") == receipt["ledger_tx_id"]
+        ]
+
+    deadline = monotonic() + 3
+    while monotonic() < deadline and not purchase_events():
+        sleep(0.025)
+    initial = purchase_events()
+    assert len(initial) == 1 and initial[0]["event_id"]
+    with write_tx(services.connect) as conn:
+        conn.execute(
+            "UPDATE audit_outbox SET exported_at=NULL WHERE event_id=?",
+            (initial[0]["event_id"],),
+        )
+    drain_outbox(services)
+    assert purchase_events() == initial

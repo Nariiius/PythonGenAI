@@ -284,9 +284,6 @@ def confirm_sip(
                 "status": "active",
             },
         )
-    services.logger.emit(
-        "sip_created", request_id=request_id, user_id=caller.user_id, sip_id=sip_id
-    )
     return payload, False
 
 
@@ -409,13 +406,6 @@ def transition_sip(
             occurred_at=now,
             fields={"sip_id": sip_id, "status": target, "version": version},
         )
-    services.logger.emit(
-        "sip_transitioned",
-        request_id=request_id,
-        user_id=caller.user_id,
-        sip_id=sip_id,
-        status=target,
-    )
     return payload, False
 
 
@@ -538,14 +528,6 @@ def execute_slot(
             sip_id=sip_id,
             scheduled_date=scheduled_date,
         )
-    services.logger.emit(
-        "sip_instalment_committed",
-        request_id=stamp_id,
-        user_id=row["owner_user_id"],
-        sip_id=sip_id,
-        ledger_tx_id=receipt.ledger_tx_id,
-        status="committed",
-    )
     return SlotResult("committed", receipt, sip_id, scheduled_date)
 
 

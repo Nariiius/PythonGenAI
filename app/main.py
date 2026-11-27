@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -45,19 +46,36 @@ def create_app(
             release_version=resolved.release_version,
             source_version=resolved.source_version,
         )
-        try:
-            drain_outbox(container)
-        except Exception:
-            container.logger.emit(
-                "audit_drain_failed",
-                request_id="startup",
-                user_id=None,
-                status="retry_pending",
-                error_code="audit_export_failed",
-            )
+
+        async def export_pending() -> None:
+            try:
+                await asyncio.to_thread(drain_outbox, container)
+            except Exception:
+                container.logger.emit(
+                    "audit_drain_failed",
+                    request_id="audit-worker",
+                    user_id=None,
+                    status="retry_pending",
+                    error_code="audit_export_failed",
+                )
+
+        stop = asyncio.Event()
+
+        async def export_loop() -> None:
+            while not stop.is_set():
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=0.25)
+                except TimeoutError:
+                    await export_pending()
+
+        await export_pending()
+        worker = asyncio.create_task(export_loop())
         try:
             yield
         finally:
+            stop.set()
+            await worker
+            await export_pending()
             close_generator = getattr(container.text_generator, "close", None)
             if close_generator is not None:
                 close_generator()
