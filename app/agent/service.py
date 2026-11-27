@@ -6,17 +6,17 @@ import json
 import time
 import uuid
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from ..domain.clock import today_ist, utc_now_iso
-from ..domain.idempotency import ReplayIntent, apply_replay, build_intent, find_replay, save_result
-from ..domain.purchases import preview_purchase
+from ..domain.idempotency import ReplayIntent, apply_replay, find_replay, save_result
+from ..domain.purchases import prepare_purchase, store_purchase_proposal
 from ..domain.serializers import turn_dict
-from ..domain.sips import preview_sip
-from ..domain.types import Action, Caller, DomainError, DraftTurn, Intent, SipRequest, Turn
+from ..domain.sips import store_sip_proposal
+from ..domain.types import Caller, DomainError, DraftTurn, Intent, SipRequest, Turn
 from ..infra.budgets import take_budget
-from ..infra.db import write_tx
+from ..infra.db import read_tx, write_tx
 from ..services import AppServices
 from .gemini import validate_generated_reply
 from .replies import draft_reply
@@ -224,6 +224,59 @@ def _attach_public_citations(
     return replace(draft, citations=tuple(hit.citation() for hit in hits[:2]))
 
 
+def _privacy_version(conn, user_id: str) -> int:
+    row = conn.execute(
+        "SELECT version FROM privacy_versions WHERE owner_user_id=?", (user_id,)
+    ).fetchone()
+    return row["version"] if row else 0
+
+
+def _require_current_context(
+    conn,
+    user_id: str,
+    version: int,
+    conversation_id: str | None,
+    now: datetime,
+    document_ids: tuple[str, ...] = (),
+) -> None:
+    active = _privacy_version(conn, user_id) == version
+    if active and conversation_id:
+        active = (
+            conn.execute(
+                "SELECT 1 FROM conversations WHERE conversation_id=? AND owner_user_id=? AND expires_at>?",
+                (conversation_id, user_id, utc_now_iso(now)),
+            ).fetchone()
+            is not None
+        )
+    if active and all(
+        conn.execute(
+            """SELECT 1 FROM documents WHERE document_id=? AND owner_user_id=?
+               AND status='active' AND expires_at>?""",
+            (document_id, user_id, utc_now_iso(now)),
+        ).fetchone()
+        for document_id in document_ids
+    ):
+        return
+    raise DomainError(
+        "chat_context_erased",
+        "Chat context changed while preparing this reply. Send a fresh message to continue.",
+        status=410,
+    )
+
+
+def _proposal_error(draft: DraftTurn, exc: DomainError) -> DraftTurn:
+    outcome = "unavailable" if exc.status == 503 else "rejected"
+    if exc.code == "sip_start_unclear":
+        outcome = "clarification"
+    return DraftTurn(
+        reply=exc.message,
+        intent=draft.intent,
+        language=draft.language,
+        outcome=outcome,
+        reason_code=exc.code,
+    )
+
+
 def chat_turn(
     services: AppServices,
     caller: Caller,
@@ -234,11 +287,9 @@ def chat_turn(
     request_id: str,
 ) -> tuple[dict, bool]:
     now = services.clock.now()
-    conn = services.connect()
-    try:
+    with read_tx(services.connect) as conn:
         replay = find_replay(conn, intent, now)
-    finally:
-        conn.close()
+        privacy_version = _privacy_version(conn, caller.user_id)
     if replay:
         services.logger.emit(
             "idempotent_replay",
@@ -268,6 +319,8 @@ def chat_turn(
         )
 
     with write_tx(services.connect) as conn:
+        now = services.clock.now()
+        _require_current_context(conn, caller.user_id, privacy_version, None, now)
         if conversation_id:
             row = conn.execute(
                 """SELECT conversation_id FROM conversations
@@ -324,109 +377,66 @@ def chat_turn(
     draft, model_mode = _generate_conversational_reply(
         services, caller, message, decision, draft, now=now, request_id=request_id
     )
-    proposal_payload = None
+    purchase_terms = None
+    sip_request = None
     try:
-        if draft.intent.value == "buy_intent" and draft.metadata.get("amount"):
-            amount = Decimal(draft.metadata["amount"])
-            internal_intent = build_intent(
-                caller,
-                "purchase.preview",
-                None,
-                {"total_inr": format(amount, ".2f")},
-                f"chat-proposal:{intent.key_digest}",
-                secret=services.secret,
-                scope_kind="conversation",
-                scope_id=active_conversation_id,
-            )
-            proposal_payload, _ = preview_purchase(
-                services, caller, amount, internal_intent, request_id=request_id
-            )
-            draft = replace(
-                draft,
-                actions=(
-                    Action(
-                        "confirm_purchase",
-                        "Review and confirm",
-                        proposal_id=proposal_payload["proposal_id"],
-                    ),
-                ),
-                proposal_id=proposal_payload["proposal_id"],
-                metadata={**draft.metadata, "proposal": proposal_payload},
-            )
-        elif draft.intent.value == "sip_intent" and draft.metadata.get("amount"):
-            amount = Decimal(draft.metadata["amount"])
+        raw_amount = draft.metadata.get("amount")
+        if draft.intent == Intent.BUY_INTENT and raw_amount is not None:
+            purchase_terms = prepare_purchase(services, Decimal(raw_amount), request_id=request_id)
+        elif draft.intent == Intent.SIP_INTENT and raw_amount is not None:
             requested, anchor = sip_date_slots(message, today_ist(now))
-            internal_intent = build_intent(
-                caller,
-                "sip.preview",
-                None,
-                {
-                    "amount": format(amount, ".2f"),
-                    "frequency": decision.frequency.value,
-                    "start_date": requested.isoformat() if requested else None,
-                    "anchor_day": anchor,
-                },
-                f"chat-sip:{intent.key_digest}",
-                secret=services.secret,
-                scope_kind="conversation",
-                scope_id=active_conversation_id,
-            )
-            proposal_payload, _ = preview_sip(
-                services,
-                caller,
-                SipRequest(amount, decision.frequency, requested, anchor),
-                internal_intent,
-                request_id=request_id,
-            )
-            draft = replace(
-                draft,
-                actions=(
-                    Action(
-                        "confirm_sip",
-                        "Review SIP schedule",
-                        proposal_id=proposal_payload["proposal_id"],
-                    ),
-                ),
-                proposal_id=proposal_payload["proposal_id"],
-                metadata={**draft.metadata, "proposal": proposal_payload},
-            )
+            sip_request = SipRequest(Decimal(raw_amount), decision.frequency, requested, anchor)
     except DomainError as exc:
-        draft = DraftTurn(
-            reply=exc.message,
-            intent=draft.intent,
-            language=draft.language,
-            outcome=(
-                "unavailable" if exc.status == 503
-                else "clarification" if exc.code == "sip_start_unclear"
-                else "rejected"
-            ),
-            reason_code=exc.code,
-        )
+        draft = _proposal_error(draft, exc)
 
-    turn_id = str(uuid.uuid4())
-    turn = Turn(
-        conversation_id=active_conversation_id,
-        turn_id=turn_id,
-        reply=draft.reply,
-        created_at=now,
-        language=draft.language,
-        intent=draft.intent,
-        model_mode=model_mode,
-        outcome=draft.outcome,
-        citations=draft.citations,
-        actions=draft.actions,
-        proposal_id=draft.proposal_id,
-        quote=draft.quote,
-        price=draft.price,
-        reason_code=draft.reason_code,
-        metadata=draft.metadata,
-    )
-    payload = {**turn_dict(turn), "idempotent_replay": False}
-    expiry = now + timedelta(hours=services.settings.conversation_ttl_hours)
     with write_tx(services.connect) as conn:
+        now = services.clock.now()
+        _require_current_context(
+            conn, caller.user_id, privacy_version, active_conversation_id, now, private_document_ids
+        )
         replay = find_replay(conn, intent, now)
         if replay:
             return apply_replay(replay.payload), True
+        proposal = None
+        try:
+            if purchase_terms:
+                proposal = store_purchase_proposal(
+                    conn, services, caller, purchase_terms, now=now, request_id=request_id
+                )
+            elif sip_request:
+                proposal = store_sip_proposal(
+                    conn, services, caller, sip_request, now=now, request_id=request_id
+                )
+        except DomainError as exc:
+            draft = _proposal_error(draft, exc)
+        if proposal:
+            proposal_id = proposal["proposal_id"]
+            draft = replace(
+                draft,
+                actions=tuple(replace(action, proposal_id=proposal_id) for action in draft.actions),
+                proposal_id=proposal_id,
+                metadata={**draft.metadata, "proposal": proposal},
+            )
+        turn_id = str(uuid.uuid4())
+        turn = Turn(
+            conversation_id=active_conversation_id,
+            turn_id=turn_id,
+            reply=draft.reply,
+            created_at=now,
+            language=draft.language,
+            intent=draft.intent,
+            model_mode=model_mode,
+            outcome=draft.outcome,
+            citations=draft.citations,
+            actions=draft.actions,
+            proposal_id=draft.proposal_id,
+            quote=draft.quote,
+            price=draft.price,
+            reason_code=draft.reason_code,
+            metadata=draft.metadata,
+        )
+        payload = {**turn_dict(turn), "idempotent_replay": False}
+        expiry = now + timedelta(hours=services.settings.conversation_ttl_hours)
         conn.execute(
             "INSERT INTO turns(turn_id,conversation_id,owner_user_id,message_safe,intent,language,model_mode,created_at,response_json) VALUES (?,?,?,?,?,?,?,?,?)",
             (

@@ -143,3 +143,47 @@ def test_export_and_delete_all_chat_memory_preserves_other_user(client, buyer_a,
     assert client.get("/memory", headers=buyer_b).json()["items"][0]["value"] == "en"
 
     assert first_chat.status_code == 200
+
+
+def test_deletion_wins_against_chat_that_has_prepared_a_purchase(client, buyer_a, db, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from app.agent import service
+
+    started = Event()
+    resume = Event()
+    prepare = service.prepare_purchase
+
+    def delayed_prepare(*args, **kwargs):
+        terms = prepare(*args, **kwargs)
+        started.set()
+        assert resume.wait(timeout=5)
+        return terms
+
+    monkeypatch.setattr(service, "prepare_purchase", delayed_prepare)
+    conversation = client.post("/conversations", headers=buyer_a).json()["conversation_id"]
+    path = f"/conversations/{conversation}"
+    with ThreadPoolExecutor() as executor:
+        pending = executor.submit(
+            client.post,
+            "/chat",
+            headers={**buyer_a, "Idempotency-Key": "concurrent-delete"},
+            json={"conversation_id": conversation, "message": "Buy ₹500 of gold"},
+        )
+        try:
+            assert started.wait(timeout=5)
+            assert client.delete(path, headers=buyer_a).status_code == 200
+        finally:
+            resume.set()
+        assert pending.result(timeout=5).status_code == 410
+    assert client.get(path + "/turns", headers=buyer_a).status_code == 404
+    assert client.get("/privacy/export", headers=buyer_a).json()["conversations"] == []
+    assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM turns").fetchone()[0] == 0
+    assert (
+        db.execute(
+            "SELECT COUNT(*) FROM idempotency_records WHERE operation='chat.turn'"
+        ).fetchone()[0]
+        == 0
+    )
