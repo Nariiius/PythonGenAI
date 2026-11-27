@@ -38,6 +38,7 @@ from .context import (
     resolve_language,
 )
 from .facts import fact_texts
+from .interpret import interpret_message
 from .replies import draft_reply
 from .retrieval import retrieve
 from .router import route_message
@@ -446,6 +447,7 @@ def chat_turn(
     )
 
     initial = resolve_language(route_message(message), message, preferences)
+    initial = interpret_message(services, caller, message, initial, now=now, request_id=request_id)
     decision = resolve_choice(initial, message, previous)
     continued = decision != initial
     draft = draft_reply(

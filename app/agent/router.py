@@ -44,6 +44,10 @@ _CLAUSE_SPLIT = re.compile(r"[,;](?![0-9])|[!?]|\b(?:and|but|aur)\b")
 _NEGATED = re.compile(r"\b(?:no|not|never|don['’]t|mat|nahi|nahin)\b|नहीं|मत")
 
 
+def has_negation(normalized: str) -> bool:
+    return bool(_NEGATED.search(normalized))
+
+
 def route_message(text: str) -> RouteDecision:
     normalized = normalize_text(text)
     language = (
