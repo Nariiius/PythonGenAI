@@ -125,3 +125,18 @@ def test_erased_replay_is_gone(services):
         conn.close()
     assert exc.value.code == "replay_erased"
     assert exc.value.status == 410
+
+
+@pytest.mark.parametrize("kind", ["purchases", "sips"])
+def test_preview_fingerprints_canonical_inr(client, buyer_a, kind):
+    path = f"/{kind}/preview"
+    headers = {**buyer_a, "Idempotency-Key": "canonical-inr"}
+    fields = {"frequency": "daily"} if kind == "sips" else {}
+    first = client.post(path, headers=headers, json={"total_inr": "500", **fields})
+    assert first.status_code == 201
+    for equivalent in ("500.0", "500.00", " 0500 "):
+        replay = client.post(path, headers=headers, json={"total_inr": equivalent, **fields})
+        assert replay.status_code == 200
+        assert replay.json()["proposal_id"] == first.json()["proposal_id"]
+    conflict = client.post(path, headers=headers, json={"total_inr": "500.01", **fields})
+    assert conflict.status_code == 409

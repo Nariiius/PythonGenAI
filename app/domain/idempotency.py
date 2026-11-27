@@ -27,6 +27,7 @@ class ReplayIntent:
     explicit: bool
     scope_kind: str | None = None
     scope_id: str | None = None
+    prior_request_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,7 @@ def build_intent(
     secret: bytes,
     scope_kind: str | None = None,
     scope_id: str | None = None,
+    prior_payload: dict[str, Any] | None = None,
 ) -> ReplayIntent:
     explicit = key is not None
     material = f"explicit:{key}" if explicit else f"fallback:{fallback}"
@@ -80,6 +82,9 @@ def build_intent(
         explicit=explicit,
         scope_kind=scope_kind,
         scope_id=scope_id,
+        prior_request_digest=(
+            _digest(secret, canonical_json(prior_payload)) if prior_payload is not None else None
+        ),
     )
 
 
@@ -98,7 +103,7 @@ def find_replay(conn, intent: ReplayIntent, now: datetime) -> StoredResponse | N
         expires = datetime.fromisoformat(str(row["expires_at"]).replace("Z", "+00:00"))
         if expires <= now:
             return None
-    if row["request_digest"] != intent.request_digest:
+    if row["request_digest"] not in (intent.request_digest, intent.prior_request_digest):
         raise DomainError(
             "idempotency_mismatch",
             "This Idempotency-Key was already used with different request data.",

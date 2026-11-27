@@ -30,26 +30,22 @@ def purchase_preview(
     idempotency_key: str | None = Depends(get_idempotency_key),
     request_id: str = Depends(get_request_id),
 ) -> JSONResponse:
-    fallback = f"purchase.preview:{canonical_json({'total_inr': body.total_inr})}"
+    amount = parse_amount(
+        body.total_inr,
+        minimum=services.settings.min_purchase_inr,
+        maximum=services.settings.max_purchase_inr,
+    )
+    request_data = {"total_inr": format(amount, ".2f")}
     intent = build_intent(
         caller,
         "purchase.preview",
         idempotency_key,
-        {"total_inr": body.total_inr},
-        fallback,
+        request_data,
+        f"purchase.preview:{canonical_json(request_data)}",
         secret=services.secret,
+        prior_payload={"total_inr": body.total_inr},
     )
-    payload, replay = preview_purchase(
-        services,
-        caller,
-        parse_amount(
-            body.total_inr,
-            minimum=services.settings.min_purchase_inr,
-            maximum=services.settings.max_purchase_inr,
-        ),
-        intent,
-        request_id=request_id,
-    )
+    payload, replay = preview_purchase(services, caller, amount, intent, request_id=request_id)
     payload["idempotent_replay"] = replay
     return JSONResponse(status_code=200 if replay else 201, content=payload)
 

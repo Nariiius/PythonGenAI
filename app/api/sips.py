@@ -32,7 +32,13 @@ def sip_preview(
     idempotency_key: str | None = Depends(get_idempotency_key),
     request_id: str = Depends(get_request_id),
 ) -> JSONResponse:
-    request_data = body.model_dump(mode="json")
+    original = body.model_dump(mode="json")
+    amount = parse_amount(
+        body.total_inr,
+        minimum=services.settings.min_purchase_inr,
+        maximum=services.settings.max_purchase_inr,
+    )
+    request_data = {**original, "total_inr": format(amount, ".2f")}
     intent = build_intent(
         caller,
         "sip.preview",
@@ -40,11 +46,7 @@ def sip_preview(
         request_data,
         f"sip.preview:{canonical_json(request_data)}",
         secret=services.secret,
-    )
-    amount = parse_amount(
-        body.total_inr,
-        minimum=services.settings.min_purchase_inr,
-        maximum=services.settings.max_purchase_inr,
+        prior_payload=original,
     )
     payload, replay = preview_sip(
         services,
