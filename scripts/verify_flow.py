@@ -9,6 +9,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -32,7 +33,13 @@ def request(method: str, path: str, *, token: str | None = None, body=None, key=
     try:
         with urllib.request.urlopen(req, timeout=10) as response:
             raw = response.read()
-            return response.status, json.loads(raw) if raw else None
+            if not raw:
+                payload = None
+            elif "application/json" in response.headers.get("Content-Type", ""):
+                payload = json.loads(raw)
+            else:
+                payload = raw.decode("utf-8")
+            return response.status, payload
     except urllib.error.HTTPError as exc:
         raw = exc.read()
         try:
@@ -51,6 +58,7 @@ def main() -> int:
     secret_dir = DATA_DIR / "secrets"
     buyer_token = (secret_dir / "buyer_a.token").read_text(encoding="utf-8").strip()
     user_id = "11111111-1111-4111-8111-111111111111"
+    run_id = uuid.uuid4().hex
 
     status, ready = request("GET", "/readyz")
     require(status == 200 and ready["status"] == "ready", "API readiness failed")
@@ -60,21 +68,43 @@ def main() -> int:
     )
     require(status == 200 and turn.get("reply"), "keyless conversational chat failed")
 
+    document_text = f"Private synthetic verification content {run_id}."
+    status, document = request(
+        "POST",
+        "/documents",
+        token=buyer_token,
+        body={"title": "Smoke verification", "text": document_text, "synthetic": True},
+        key=f"verify-document-{run_id}",
+    )
+    require(status == 201, "encrypted S3 document upload failed")
+    status, downloaded = request("GET", f"/documents/{document['document_id']}", token=buyer_token)
+    require(status == 200 and downloaded == document_text, "encrypted S3 document download failed")
+    status, _ = request("DELETE", f"/documents/{document['document_id']}", token=buyer_token)
+    require(status == 200, "private document deletion failed")
+
     status, quote = request(
         "POST",
         "/purchases/preview",
         token=buyer_token,
         body={"total_inr": "100.00"},
-        key="verify-purchase-preview",
+        key=f"verify-purchase-preview-{run_id}",
     )
     require(status == 201, "purchase quote failed")
     confirm_body = {"proposal_id": quote["proposal_id"]}
     status, receipt = request(
-        "POST", "/purchases", token=buyer_token, body=confirm_body, key="verify-purchase-confirm"
+        "POST",
+        "/purchases",
+        token=buyer_token,
+        body=confirm_body,
+        key=f"verify-purchase-confirm-{run_id}",
     )
     require(status == 201 and receipt.get("ledger_tx_id"), "purchase confirmation failed")
     replay_status, replay = request(
-        "POST", "/purchases", token=buyer_token, body=confirm_body, key="verify-purchase-confirm"
+        "POST",
+        "/purchases",
+        token=buyer_token,
+        body=confirm_body,
+        key=f"verify-purchase-confirm-{run_id}",
     )
     require(
         replay_status == 200
@@ -89,7 +119,7 @@ def main() -> int:
         "/sips/preview",
         token=buyer_token,
         body={"total_inr": "25.00", "frequency": "daily", "start_date": today.isoformat()},
-        key="verify-sip-preview",
+        key=f"verify-sip-preview-{run_id}",
     )
     require(status == 201, "SIP preview failed")
     status, sip = request(
@@ -97,7 +127,7 @@ def main() -> int:
         "/sips",
         token=buyer_token,
         body={"proposal_id": sip_quote["proposal_id"]},
-        key="verify-sip-confirm",
+        key=f"verify-sip-confirm-{run_id}",
     )
     require(status == 201, "SIP confirmation failed")
     through = (today + timedelta(days=2)).isoformat()
@@ -123,17 +153,31 @@ def main() -> int:
         conn.commit()
     finally:
         conn.close()
-    status, outage = request(
-        "POST",
-        "/purchases/preview",
-        token=buyer_token,
-        body={"total_inr": "100.00"},
-        key="verify-outage-preview",
-    )
-    require(
-        status == 503 and outage.get("error", {}).get("code") == "price_unavailable",
-        "purchase did not fail closed on an expired outage cache",
-    )
+    try:
+        status, outage = request(
+            "POST",
+            "/purchases/preview",
+            token=buyer_token,
+            body={"total_inr": "100.00"},
+            key=f"verify-outage-preview-{run_id}",
+        )
+        require(
+            status == 503 and outage.get("error", {}).get("code") == "price_unavailable",
+            "purchase did not fail closed on an expired outage cache",
+        )
+    finally:
+        conn = sqlite3.connect(database)
+        try:
+            fresh = (
+                datetime.now(ZoneInfo("UTC"))
+                .isoformat(timespec="milliseconds")
+                .replace("+00:00", "Z")
+            )
+            conn.execute("UPDATE settings SET value='false' WHERE name='simulated_price_outage'")
+            conn.execute("UPDATE price_cache SET observed_at=? WHERE slot=1", (fresh,))
+            conn.commit()
+        finally:
+            conn.close()
 
     from scripts.trace_user import load_events
 
@@ -151,6 +195,7 @@ def main() -> int:
             {
                 "status": "verified",
                 "purchase_replay": True,
+                "encrypted_document_roundtrip": True,
                 "sip_instalments": summary["committed"],
                 "outage_status": status,
                 "trace_events": len(events),
