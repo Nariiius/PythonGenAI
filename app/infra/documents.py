@@ -18,6 +18,8 @@ from .db import write_tx
 from .document_crypto import decrypt_document, encrypt_document
 from .embeddings import chunk_text, pack_vector
 
+MAX_DOCUMENT_CHUNKS = 96
+
 
 @contextmanager
 def document_lock(services, *, timeout_seconds: float = 2.0):
@@ -94,8 +96,14 @@ def upload_document(
         getattr(services.embedder, "tokenizer", None),
         max_tokens=96,
         overlap=16,
-        max_chunks=96,
+        max_chunks=MAX_DOCUMENT_CHUNKS + 1,
     )
+    if len(chunks) > MAX_DOCUMENT_CHUNKS:
+        raise DomainError(
+            "document_index_too_large",
+            "The text exceeds the searchable document limit.",
+            status=413,
+        )
     if not chunks:
         raise DomainError("invalid_document_text", "Document has no searchable text.", status=422)
     vectors = services.embedder.encode(chunks)
