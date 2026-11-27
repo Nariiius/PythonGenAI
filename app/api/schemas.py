@@ -39,3 +39,9 @@ class SipTransitionRequest(StrictModel):
 class ChatRequest(StrictModel):
     message: str = Field(min_length=1, max_length=1000)
     conversation_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class MemoryRequest(StrictModel):
+    key: str = Field(min_length=1, max_length=32)
+    value: str = Field(min_length=1, max_length=32)
+    consent: bool
