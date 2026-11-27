@@ -40,6 +40,23 @@ def read_last_choice(
     return row["turn_id"], json.loads(row["response_json"]).get("follow_up", {})
 
 
+def read_last_reply(
+    conn, user_id: str, conversation_id: str, now: datetime
+) -> tuple[str, str] | None:
+    """The last reply and its intent, for follow-ups like "why?". Document replies are skipped."""
+    row = conn.execute(
+        """SELECT intent,response_json FROM turns
+           WHERE owner_user_id=? AND conversation_id=? AND created_at>=?
+             AND NOT EXISTS (SELECT 1 FROM turn_documents td WHERE td.turn_id=turns.turn_id)
+           ORDER BY created_at DESC,rowid DESC LIMIT 1""",
+        (user_id, conversation_id, utc_now_iso(now - timedelta(minutes=30))),
+    ).fetchone()
+    if row is None:
+        return None
+    reply = json.loads(row["response_json"]).get("reply")
+    return (reply[:600], row["intent"]) if isinstance(reply, str) else None
+
+
 def resolve_language(
     decision: RouteDecision, text: str, preferences: dict[str, str]
 ) -> RouteDecision:

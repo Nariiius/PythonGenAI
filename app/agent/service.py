@@ -32,6 +32,7 @@ from .context import (
     latest_offer_id,
     next_choice,
     read_last_choice,
+    read_last_reply,
     read_preferences,
     resolve_choice,
     resolve_language,
@@ -50,10 +51,17 @@ def _safe_message(intent: str, text: str) -> str:
 _KEEP_VERBATIM = {"confirmation_requires_button", "multiple_requests"}
 
 
-def _model_task(decision, draft: DraftTurn) -> str | None:
+def _model_task(decision, draft: DraftTurn, previous: tuple[str, str] | None) -> str | None:
     """Which model job, if any, may word this reply. Actions and private data never qualify."""
     if decision.document_query or draft.actions or draft.reason_code in _KEEP_VERBATIM:
         return None
+    if (
+        draft.intent == Intent.OFF_TOPIC
+        and decision.security_event is None
+        and previous is not None
+        and previous[1] != Intent.OFF_TOPIC.value
+    ):
+        return "answer"  # a follow-up such as "why?" that the keyword router cannot place
     if draft.intent == Intent.GOLD_QA and draft.outcome == "answered":
         return "answer"
     if draft.intent in {Intent.CLARIFY, Intent.OFF_TOPIC} and draft.outcome in {
@@ -87,9 +95,9 @@ def _generate_conversational_reply(
     *,
     now,
     request_id: str,
-    previous_reply: str | None = None,
+    previous: tuple[str, str] | None = None,
 ) -> tuple[DraftTurn, str]:
-    task = _model_task(decision, draft)
+    task = _model_task(decision, draft, previous)
     if task is None:
         return draft, "offline"
     generator = services.text_generator
@@ -125,7 +133,7 @@ def _generate_conversational_reply(
                 message=message,
                 language=language,
                 facts=facts,
-                previous_reply=previous_reply,
+                previous_reply=previous[0] if previous else None,
             )
             text = validate_answer(generated.text, user_message=message, facts="\n".join(facts))
             if text is not None:
@@ -162,6 +170,8 @@ def _generate_conversational_reply(
         token_usage={"input": generated.input_tokens, "output": generated.output_tokens},
         status="completed",
     )
+    if task == "answer":
+        draft = replace(draft, intent=Intent.GOLD_QA, outcome="answered")
     return replace(draft, reply=text), "model_assisted"
 
 
@@ -429,6 +439,7 @@ def chat_turn(
             return apply_replay(stored.payload), True
         preferences = read_preferences(conn, caller.user_id, now)
         previous_id, previous = read_last_choice(conn, caller.user_id, active_conversation_id, now)
+        last_reply = read_last_reply(conn, caller.user_id, active_conversation_id, now)
     conversation_intent = replace(
         intent, scope_kind="conversation", scope_id=active_conversation_id
     )
@@ -462,6 +473,7 @@ def chat_turn(
         draft,
         now=now,
         request_id=request_id,
+        previous=last_reply,
     )
     purchase_terms = None
     sip_request = None
