@@ -47,6 +47,14 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  checks:
+    profiles: ["checks"]
+    build: .
+    network_mode: none
+    environment:
+      APP_PROFILE: test
+      OBJECT_STORE: local
+
 volumes:
   app-data:
   app-logs:

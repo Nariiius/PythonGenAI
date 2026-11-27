@@ -13,10 +13,10 @@ verify:
 	./scripts/verify.sh
 
 test:
-	docker compose run --build --rm --no-deps -e OBJECT_STORE=local app python -m pytest -q
+	docker compose run --build --rm --no-deps checks python -m pytest -q -m "not live_llm and not real_adapters"
 
 lint:
-	docker compose run --rm --no-deps app python -m ruff check .
+	docker compose run --build --rm --no-deps checks python -m ruff check .
 
 trace:
 	@test -n "$(USER)" || (echo "usage: make trace USER=<user-id>" >&2; exit 2)

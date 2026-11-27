@@ -23,6 +23,7 @@ dev = [
 embeddings = ["sentence-transformers==6.3.0"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-q"
 markers = [

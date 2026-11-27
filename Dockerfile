@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY requirements.lock ./
+COPY requirements.lock pyproject.toml ./
 COPY app ./app
 COPY scripts ./scripts
 RUN python -m pip install --no-cache-dir -r requirements.lock
