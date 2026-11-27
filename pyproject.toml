@@ -26,7 +26,7 @@ embeddings = ["sentence-transformers==6.3.0"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-ra"
 markers = [
   "live_llm: opt-in tests that call a hosted model",
   "real_adapters: tests that need SeaweedFS or the pinned embedding model",
