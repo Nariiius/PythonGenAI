@@ -24,6 +24,10 @@ class RouteDecision:
 
 _PURCHASE_VERB = re.compile(r"\b(?:buy|purchase|le lo|lelo|kharid\w*)\b|खरीद")
 _GOLD = re.compile(r"\b(?:gold|sona)\b|सोना|सोने")
+_HINGLISH_WORD = re.compile(
+    r"\b(?:bhai|sona|chahiye|chahie|lelo|le lo|rupay|rupaye|rupaiye|mere|meri|mujhe|mein|"
+    r"kharid\w*|khareed\w*|lena|lene|karo|karna|kya|nahi|nahin|hai|abhi|kitna|ka|ki|aur)\b"
+)
 _NEGATED = re.compile(r"\b(?:no|not|never|don['’]t|mat|nahi|nahin)\b|नहीं|मत")
 
 
@@ -31,21 +35,7 @@ def route_message(text: str) -> RouteDecision:
     normalized = normalize_text(text)
     language = (
         Language.HINGLISH
-        if any(
-            token in normalized
-            for token in (
-                "bhai",
-                "sona",
-                "chahiye",
-                "lelo",
-                "ka gold",
-                "rupay",
-                "mere ",
-                "meri ",
-                " mein",
-            )
-        )
-        or any("\u0900" <= char <= "\u097f" for char in text)
+        if _HINGLISH_WORD.search(normalized) or any("\u0900" <= char <= "\u097f" for char in text)
         else Language.EN
     )
     guard = check_prompt(text)
@@ -134,10 +124,10 @@ def route_message(text: str) -> RouteDecision:
         term in normalized
         for term in (" or ", " versus ", " vs ", "compare", "compared with", "compared to")
     )
-    if comparison_cue and any(term in normalized for term in ("gold", "sona")):
+    if comparison_cue and _GOLD.search(normalized):
         return RouteDecision(Intent.GOLD_QA, language, comparison=True)
-    if normalized.strip() in {"gold", "sona"}:
+    if normalized.strip() in {"gold", "sona", "सोना", "सोने"}:
         return RouteDecision(Intent.CLARIFY, language)
-    if any(word in normalized for word in ("gold", "sona")):
+    if _GOLD.search(normalized):
         return RouteDecision(Intent.GOLD_QA, language)
     return RouteDecision(Intent.OFF_TOPIC, language)

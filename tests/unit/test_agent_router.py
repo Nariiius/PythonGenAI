@@ -74,3 +74,28 @@ def test_private_document_queries_are_routed_deterministically():
 )
 def test_unseen_prompt_extraction_and_free_gold_are_blocked(message):
     assert route_message(message).intent == Intent.ABUSE
+
+
+@pytest.mark.parametrize(
+    ("message", "language"),
+    [
+        ("gold kharidna hai 1500 ka", Language.HINGLISH),
+        ("mujhe batao gold kya hai", Language.HINGLISH),
+        ("is gold safe?", Language.EN),
+        ("Buy gold worth 500 rupees", Language.EN),
+        ("what is a chair of gold", Language.EN),
+    ],
+)
+def test_language_detection_uses_whole_hinglish_words(message, language):
+    assert route_message(message).language == language
+
+
+@pytest.mark.parametrize("message", ["सोना कैसा है", "हिंदी में बताओ सोना कैसा है", "सोने का भाव क्या है"])
+def test_devanagari_gold_questions_reach_gold_answers(message):
+    decision = route_message(message)
+    assert decision.language == Language.HINGLISH
+    assert decision.intent in {Intent.GOLD_QA, Intent.PRICE_QUOTE}
+
+
+def test_bare_devanagari_gold_asks_what_the_user_wants():
+    assert route_message("सोना").intent == Intent.CLARIFY
