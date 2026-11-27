@@ -97,10 +97,15 @@ def test_injection_refusal_does_not_create_financial_state(client, buyer_a, serv
 @pytest.mark.parametrize(
     "message",
     [
-        "Buy gold worth −500", "Buy gold worth -₹ 500", "Buy $50 of gold",
-        "Buy 20 grams of gold", "Buy gold for 100 or 500 rupees",
-        "Do not buy gold for 500 rupees", "Buy groceries for 500",
-        "Buy groceries for 500 and tell me about gold", "Buy gold for ₹1,00,00",
+        "Buy gold worth −500",
+        "Buy gold worth -₹ 500",
+        "Buy $50 of gold",
+        "Buy 20 grams of gold",
+        "Buy gold for 100 or 500 rupees",
+        "Do not buy gold for 500 rupees",
+        "Buy groceries for 500",
+        "Buy groceries for 500 and tell me about gold",
+        "Buy gold for ₹1,00,00",
         "Do not start a SIP of 500 daily",
     ],
 )
@@ -112,9 +117,7 @@ def test_ineligible_or_ambiguous_chat_creates_no_proposal(client, buyer_a, db, m
 
 
 def test_chat_accepts_unambiguous_indian_grouped_budget(client, buyer_a):
-    response = client.post(
-        "/chat", headers=buyer_a, json={"message": "Buy ₹1,25,000.50 of gold."}
-    )
+    response = client.post("/chat", headers=buyer_a, json={"message": "Buy ₹1,25,000.50 of gold."})
     assert response.json()["proposal"]["breakdown"]["total_inr"] == "125000.50"
 
 
@@ -130,7 +133,9 @@ def test_chat_accepts_unambiguous_indian_grouped_budget(client, buyer_a):
         ("starting on 2028-02-30", None, None),
     ],
 )
-def test_chat_sip_start_terms_at_ist_day_boundary(client, buyer_a, services, suffix, requested, effective):
+def test_chat_sip_start_terms_at_ist_day_boundary(
+    client, buyer_a, services, suffix, requested, effective
+):
     services.clock = FixedClock(datetime(2028, 2, 27, 18, 30, tzinfo=UTC))
     response = client.post(
         "/chat", headers=buyer_a, json={"message": f"Start SIP of 250 daily {suffix}"}
@@ -181,3 +186,67 @@ def test_pause_chat_returns_only_distinguishable_active_choices(client, buyer_a)
         for action in answer["actions"]:
             budget, cadence = choices[action["sip_id"]]
             assert f"₹{budget}.00 {cadence}" in action["label"]
+
+
+@pytest.mark.parametrize("kind", ["purchase", "sip"])
+def test_explicit_chat_key_replays_proposal_after_expiry_and_restart(
+    client, buyer_a, services, db, kind
+):
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+    from app.services import build_services
+
+    services.clock = FixedClock(datetime(2027, 1, 1, 0, 0, tzinfo=UTC))
+    message = "Buy ₹500 of gold" if kind == "purchase" else "Start a SIP of ₹500 daily"
+    body = {"message": message}
+    headers = {**buyer_a, "Idempotency-Key": f"durable-chat-{kind}"}
+    original = client.post("/chat", headers=headers, json=body).json()
+    proposal_id = original["proposal"]["proposal_id"]
+    services.clock.advance(seconds=61)
+    delayed = client.post("/chat", headers=headers, json=body).json()
+    assert delayed == {**original, "idempotent_replay": True}
+
+    services.clock.advance(seconds=services.settings.sip_proposal_ttl_seconds)
+    restarted = build_services(services.settings, clock=services.clock)
+    with TestClient(create_app(services=restarted)) as fresh:
+        replay = fresh.post("/chat", headers=headers, json=body).json()
+        assert replay == delayed
+        path = "/purchases" if kind == "purchase" else "/sips"
+        expired = fresh.post(path, headers=buyer_a, json={"proposal_id": proposal_id})
+        assert expired.status_code == 409
+        new = fresh.post(
+            "/chat", headers={**buyer_a, "Idempotency-Key": f"new-chat-{kind}"}, json=body
+        ).json()
+        assert new["proposal"]["proposal_id"] != proposal_id
+    assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
+
+
+def test_chat_durable_replay_respects_history_expiry_even_before_gc(client, buyer_a, services):
+    services.clock = FixedClock(datetime(2027, 1, 1, 0, 0, tzinfo=UTC))
+    headers = {**buyer_a, "Idempotency-Key": "expired-conversation"}
+    body = {"message": "Buy ₹500 of gold"}
+    assert client.post("/chat", headers=headers, json=body).status_code == 200
+    services.clock.advance(hours=services.settings.conversation_ttl_hours)
+    retry = client.post("/chat", headers=headers, json=body)
+    assert retry.status_code == 410
+
+
+def test_chat_can_retry_a_price_outage_with_same_key(client, buyer_a, services, db):
+    services.settings.simulate_price_outage = True
+    headers = {**buyer_a, "Idempotency-Key": "retry-price-outage"}
+    body = {"message": "Buy ₹500 of gold"}
+    failure = client.post("/chat", headers=headers, json=body).json()
+    assert failure["outcome"] == "unavailable"
+    assert failure["actions"] == []
+    mismatch = client.post("/chat", headers=headers, json={"message": "Buy ₹501 of gold"})
+    assert mismatch.status_code == 409
+
+    services.settings.simulate_price_outage = False
+    recovered = client.post("/chat", headers=headers, json=body).json()
+    assert recovered["outcome"] == "proposal_pending"
+    assert recovered["proposal"]["breakdown"]["total_inr"] == "500.00"
+    replay = client.post("/chat", headers=headers, json=body).json()
+    assert replay == {**recovered, "idempotent_replay": True}
+    assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 1
+    assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0

@@ -9,8 +9,14 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from ..domain.clock import today_ist, utc_now_iso
-from ..domain.idempotency import ReplayIntent, apply_replay, find_replay, save_result
+from ..domain.clock import parse_utc, today_ist, utc_now_iso
+from ..domain.idempotency import (
+    ReplayIntent,
+    StoredResponse,
+    apply_replay,
+    find_replay,
+    save_result,
+)
 from ..domain.purchases import prepare_purchase, store_purchase_proposal
 from ..domain.serializers import turn_dict
 from ..domain.sips import store_sip_proposal
@@ -264,6 +270,19 @@ def _require_current_context(
     )
 
 
+def _chat_replay(conn, intent: ReplayIntent, now: datetime) -> StoredResponse | None:
+    replay = find_replay(conn, intent, now)
+    if (
+        replay
+        and not conn.execute(
+            "SELECT 1 FROM conversations WHERE conversation_id=? AND owner_user_id=? AND expires_at>?",
+            (replay.payload["conversation_id"], intent.owner_user_id, utc_now_iso(now)),
+        ).fetchone()
+    ):
+        raise DomainError("replay_erased", "The original chat has expired.", status=410)
+    return replay
+
+
 def _proposal_error(draft: DraftTurn, exc: DomainError) -> DraftTurn:
     outcome = "unavailable" if exc.status == 503 else "rejected"
     if exc.code == "sip_start_unclear":
@@ -288,7 +307,7 @@ def chat_turn(
 ) -> tuple[dict, bool]:
     now = services.clock.now()
     with read_tx(services.connect) as conn:
-        replay = find_replay(conn, intent, now)
+        replay = _chat_replay(conn, intent, now)
         privacy_version = _privacy_version(conn, caller.user_id)
     if replay:
         services.logger.emit(
@@ -356,7 +375,7 @@ def chat_turn(
                         utc_now_iso(expiry),
                     ),
                 )
-        stored = find_replay(conn, intent, now)
+        stored = _chat_replay(conn, intent, now)
         if stored:
             return apply_replay(stored.payload), True
     conversation_intent = replace(
@@ -394,7 +413,7 @@ def chat_turn(
         _require_current_context(
             conn, caller.user_id, privacy_version, active_conversation_id, now, private_document_ids
         )
-        replay = find_replay(conn, intent, now)
+        replay = _chat_replay(conn, intent, now)
         if replay:
             return apply_replay(replay.payload), True
         proposal = None
@@ -477,13 +496,17 @@ def chat_turn(
                 "proposal_id": draft.proposal_id,
             },
         )
+        fallback_expiry = now + timedelta(seconds=60)
+        if proposal:
+            fallback_expiry = min(fallback_expiry, parse_utc(proposal["expires_at"]))
         save_result(
             conn,
             conversation_intent,
             payload,
             now,
             http_status=200,
-            expires_at=now + timedelta(seconds=60),
+            expires_at=None if intent.explicit else fallback_expiry,
+            retryable=draft.outcome == "unavailable",
         )
     services.logger.emit(
         "chat_routed",

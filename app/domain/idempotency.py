@@ -130,18 +130,20 @@ def save_result(
     *,
     http_status: int = 200,
     expires_at: datetime | None = None,
+    retryable: bool = False,
 ) -> None:
     conn.execute(
         """
         DELETE FROM idempotency_records
         WHERE owner_user_id = ? AND operation = ? AND key_digest = ?
-          AND expires_at IS NOT NULL AND expires_at <= ?
+          AND (expires_at <= ? OR (response_json IS NULL AND erased = 0 AND request_digest = ?))
         """,
         (
             intent.owner_user_id,
             intent.operation,
             intent.key_digest,
             now.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            intent.request_digest,
         ),
     )
     conn.execute(
@@ -157,7 +159,9 @@ def save_result(
             intent.key_digest,
             intent.request_digest,
             http_status,
-            json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+            None
+            if retryable
+            else json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
             now.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             expires_at.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
             if expires_at
