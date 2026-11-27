@@ -12,10 +12,7 @@ class FakeGenerator:
 
 
 def test_ordinary_gold_chat_uses_model_wording_only(client, buyer_a, services):
-    generator = FakeGenerator(
-        "Gold prices can move both ways; GST and the buy/sell spread add cost. "
-        "Digital gold is not SEBI-regulated, and this isn't personalized investment advice."
-    )
+    generator = FakeGenerator("Here’s a quick overview.")
     services.text_generator = generator
     message = "Is gold a good investment right now?"
     response = client.post("/chat", headers=buyer_a, json={"message": message})
@@ -23,6 +20,8 @@ def test_ordinary_gold_chat_uses_model_wording_only(client, buyer_a, services):
     assert response.status_code == 200
     payload = response.json()
     assert payload["model_mode"] == "model_assisted"
+    assert payload["reply"] == f"{generator.text} {generator.calls[0]['approved_reply']}"
+    assert "not SEBI-regulated" in payload["reply"]
     assert "buy/sell spread" in payload["reply"]
     assert len(generator.calls) == 1
     assert generator.calls[0]["message"] == message
@@ -71,3 +70,18 @@ def test_provider_exception_falls_back_without_logging_exception_text(client, bu
 
     assert response.json()["model_mode"] == "offline_fallback"
     assert "PRIVATE-PROVIDER-ERROR" not in services.settings.log_path.read_text(encoding="utf-8")
+
+
+def test_model_cannot_replace_answer_or_drop_investment_choices(client, buyer_a, services):
+    generator = FakeGenerator("Have a lovely day.")
+    services.text_generator = generator
+    question = client.post(
+        "/chat", headers=buyer_a, json={"message": "Is gold a good investment?"}
+    ).json()
+    assert question["model_mode"] == "offline_fallback"
+    assert question["reply"] == generator.calls[0]["approved_reply"]
+
+    clarify = client.post("/chat", headers=buyer_a, json={"message": "gold"}).json()
+    assert clarify["model_mode"] == "offline"
+    assert all(choice in clarify["reply"] for choice in ("gold overview", "one-time", "SIP"))
+    assert len(generator.calls) == 1

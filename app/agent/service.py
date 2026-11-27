@@ -45,11 +45,7 @@ def _generate_conversational_reply(
     now,
     request_id: str,
 ) -> tuple[DraftTurn, str]:
-    if (
-        decision.comparison
-        or decision.document_query
-        or draft.intent not in {Intent.GOLD_QA, Intent.CLARIFY}
-    ):
+    if decision.comparison or decision.document_query or draft.intent != Intent.GOLD_QA:
         return draft, "offline"
     generator = services.text_generator
     if generator is None:
@@ -94,8 +90,8 @@ def _generate_conversational_reply(
             language=draft.language.value,
         )
         latency_ms = round((time.perf_counter() - started) * 1000)
-        reply = validate_generated_reply(generated.text, approved_reply=draft.reply)
-        if reply is None:
+        opener = validate_generated_reply(generated.text, language=draft.language.value)
+        if opener is None:
             services.logger.emit(
                 "model_fallback",
                 request_id=request_id,
@@ -119,7 +115,7 @@ def _generate_conversational_reply(
             token_usage={"input": generated.input_tokens, "output": generated.output_tokens},
             status="completed",
         )
-        return replace(draft, reply=reply), "model_assisted"
+        return replace(draft, reply=f"{opener} {draft.reply}"), "model_assisted"
     except Exception:
         latency_ms = round((time.perf_counter() - started) * 1000)
         services.logger.emit(

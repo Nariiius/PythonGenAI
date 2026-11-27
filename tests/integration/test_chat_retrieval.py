@@ -7,11 +7,7 @@ class RecordingGenerator:
 
     def generate(self, **kwargs):
         self.calls.append(kwargs)
-        return GeneratedText(
-            "Gold prices can move both ways; GST and the buy/sell spread add cost. "
-            "Digital gold is not SEBI-regulated, and this isn't personalized investment advice.",
-            "gemini-test",
-        )
+        return GeneratedText("Here’s a quick overview.", "gemini-test")
 
 
 def test_private_document_answer_stays_local_and_deletion_erases_turn_and_replay(
