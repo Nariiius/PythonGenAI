@@ -139,6 +139,13 @@ def main() -> int:
 
     events = load_events(LOG_PATH, user_id)
     require(bool(events), "user JSONL trace contains no events")
+    trace = subprocess.run(
+        [sys.executable, "-m", "scripts.trace_user", user_id, "--log-file", str(LOG_PATH)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    print(trace.stdout, end="")
     print(
         json.dumps(
             {
