@@ -268,3 +268,18 @@ def test_hinglish_questions_rate_quotes_and_limits_route_accurately():
     assert (sip_q.intent, sip_q.note) == (Intent.GOLD_QA, "sip_question")
     buy_no_sip = route_message("theek hai, par mujhe abhi ek baar 750 ka gold lena hai, SIP nahi")
     assert (buy_no_sip.intent, buy_no_sip.amount) == (Intent.BUY_INTENT, 750)
+
+
+def test_router_avoids_substrings_hypotheticals_and_routes_sip_management():
+    assert route_message("What are the applicable fees on digital gold?").intent == Intent.GOLD_QA
+    assert route_message("Tell me about arbitrage in gold").intent == Intent.GOLD_QA
+    assert route_message("Do I pay income tax on digital gold?").intent == Intent.GOLD_QA
+    assert route_message("What's the last date for ITR filing?").intent == Intent.TAX_OR_FINANCE_OOB
+    assert route_message("Should I start a 500 monthly SIP?").intent == Intent.GOLD_QA
+    assert route_message("Is a gold SIP safe?").intent == Intent.GOLD_QA
+    assert route_message("Check my SIP").note == "ledger_help"
+    assert route_message("Show my SIPs").note == "ledger_help"
+    assert route_message("What is my portfolio balance?").note == "ledger_help"
+    assert route_message("Resume my SIP").intent == Intent.SIP_RESUME
+    assert route_message("What if I buy 500 gold?").intent == Intent.GOLD_QA
+    assert route_message("Is it smart to buy 500 gold?").intent == Intent.GOLD_QA

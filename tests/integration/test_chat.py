@@ -552,3 +552,25 @@ def test_casual_ok_acknowledges_chat_unless_a_proposal_is_pending(client, buyer_
         "/chat", headers={**buyer_a, "Idempotency-Key": f"{assent}-2"}, json={"message": assent}
     ).json()
     assert confirm["reason_code"] == "confirmation_requires_button"
+
+
+def test_resume_my_sip_offers_resume_action_for_paused_plan(client, buyer_a):
+    preview = client.post(
+        "/sips/preview", headers=buyer_a, json={"total_inr": "120", "frequency": "weekly"}
+    ).json()
+    plan = client.post(
+        "/sips", headers=buyer_a, json={"proposal_id": preview["proposal_id"]}
+    ).json()
+    client.post(
+        f"/sips/{plan['sip_id']}/pause",
+        headers={**buyer_a, "Idempotency-Key": "pause-before-resume"},
+        json={"expected_version": plan["version"]},
+    )
+    resumed = client.post(
+        "/chat",
+        headers={**buyer_a, "Idempotency-Key": "chat-resume-sip"},
+        json={"message": "Resume my SIP"},
+    ).json()
+    assert resumed["intent"] == "sip_resume"
+    assert [a["kind"] for a in resumed["actions"]] == ["resume_sip"]
+    assert resumed["actions"][0]["sip_id"] == plan["sip_id"]

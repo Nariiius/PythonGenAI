@@ -123,7 +123,7 @@ def route_message(text: str) -> RouteDecision:
             Language.HINGLISH if hinglish else language,
             note="confirm_in_chat",
         )
-    if any(word in normalized for word in ("cab", "taxi", "airport")):
+    if re.search(r"\b(?:cabs?|taxis?|airports?)\b", normalized):
         return RouteDecision(Intent.OFF_TOPIC, language, note="out_of_scope")
     document_cues = (
         "my document",
@@ -158,25 +158,56 @@ def route_message(text: str) -> RouteDecision:
     )
     if any(cue in normalized for cue in document_cues):
         return RouteDecision(Intent.GOLD_QA, language, document_query=True)
-    if (
-        "itr" in normalized
-        or "income tax" in normalized
-        or "filing" in normalized
-        and "tax" in normalized
-    ):
+    has_filing_tax = (
+        bool(re.search(r"\bitr\b", normalized))
+        or ("filing" in normalized and "tax" in normalized)
+        or (
+            "income tax" in normalized
+            and (
+                bool(
+                    re.search(
+                        r"\b(?:due date|last date|deadline|fil(?:e|ing)|return|slabs?|deduction|80c)\b",
+                        normalized,
+                    )
+                )
+                or not _GOLD.search(normalized)
+            )
+        )
+    )
+    if has_filing_tax:
         return RouteDecision(Intent.TAX_OR_FINANCE_OOB, language)
-    if re.search(
-        r"\b(?:where (?:can|do) i (?:see|find|check|view)|where (?:'s|is|are)|show me|how (?:do|can) i (?:check|see)|"
-        r"(?:check|open|view|see|find|show))\b"
-        r".{0,25}\b(?:past |previous )?(?:purchases?|purchase history|orders?|transactions?|ledg+e*r|ladger|ledgr|balance|holdings)\b|"
-        r"^(?:my |the )?(?:ledg+e*r|ladger|ledgr|purchase history|transactions?|holdings|balance)[?.! ]*$|"
-        r"\b(?:how much (?:gold )?(?:did|have) i (?:buy|bought|purchased?)|"
-        r"what (?:have i|did i) (?:buy|bought|purchased?))\b",
-        normalized,
+    if (
+        re.search(
+            r"\b(?:where (?:can|do) i (?:see|find|check|view)|where (?:'s|is|are)|show me|how (?:do|can) i (?:check|see)|"
+            r"(?:check|open|view|see|find|show))\b"
+            r".{0,25}\b(?:past |previous |my )?(?:purchases?|purchase history|orders?|transactions?|ledg+e*r|ladger|ledgr|balance|holdings|portfolio(?: balance)?|sips?)\b|"
+            r"^(?:(?:my |the )?(?:ledg+e*r|ladger|ledgr|purchase history|transactions?|holdings|balance|portfolio(?: balance)?|sip status)|(?:my |the )sips?)[?.! ]*$|"
+            r"\b(?:what is my (?:gold )?(?:balance|portfolio(?: balance)?|holdings)|what sips do i have|"
+            r"how much (?:gold )?(?:did|have) i (?:buy|bought|purchased?)|"
+            r"what (?:have i|did i) (?:buy|bought|purchased?))\b",
+            normalized,
+        )
+        and amount_slot(text) is None
     ):
         return RouteDecision(Intent.GOLD_QA, language, note="ledger_help")
-    if re.search(r"\bsips?\b", normalized) and is_sip_question(normalized):
-        return RouteDecision(Intent.GOLD_QA, language, note="sip_question")
+    sip_mentioned = bool(re.search(r"\bsips?\b", normalized))
+    if (
+        sip_mentioned
+        and not _NEGATED.search(normalized)
+        and re.search(r"\b(?:resume|restart|unpause|reactivate)\b", normalized)
+    ):
+        return RouteDecision(Intent.SIP_RESUME, language)
+    if sip_mentioned and (
+        is_sip_question(normalized)
+        or normalized.startswith(("should ", "would ", "if ", "is ", "are ", "which ", "why ", "when ", "do "))
+        or ("?" in text and not re.search(r"\b(?:start|set up|setup|create|make|karna|shuru|lagana|chalao)\b", normalized) and amount_slot(text) is None)
+    ):
+        return RouteDecision(
+            Intent.GOLD_QA,
+            language,
+            comparison=any(term in normalized for term in (" or ", " versus ", " vs ", "compare")),
+            note="sip_question",
+        )
     if (
         "pause" in normalized
         and ("sip" in normalized or "investment" in normalized)
@@ -185,7 +216,7 @@ def route_message(text: str) -> RouteDecision:
         return RouteDecision(Intent.SIP_PAUSE, language)
     if (
         re.search(r"\b(?:cancel|stop|end|band)\b", normalized)
-        and re.search(r"\bsip\b", normalized)
+        and re.search(r"\bsips?\b", normalized)
         and not _NEGATED.search(normalized)
     ):
         return RouteDecision(Intent.SIP_CANCEL, language)
@@ -267,10 +298,33 @@ def route_message(text: str) -> RouteDecision:
         bool(_QUESTION.search(normalized))
         or normalized.startswith(("what ", "what's ", "whats ", "which ", "how ", "is ", "are "))
     )
+    hypothetical_question = normalized.startswith(
+        (
+            "should ",
+            "can ",
+            "would ",
+            "could ",
+            "if ",
+            "what if ",
+            "what happens ",
+            "suppose ",
+            "is ",
+            "are ",
+            "do ",
+            "does ",
+            "why ",
+            "when ",
+        )
+    ) or bool(
+        re.search(
+            r"\b(?:what if|what happens|worth (?:it|buying)|smart to|good idea to|safe to|advisable to)\b",
+            normalized,
+        )
+    )
     if (
         not _NEGATED.search(normalized)
         and not question_without_amount
-        and not normalized.startswith(("should ", "can ", "would ", "could ", "if "))
+        and not hypothetical_question
         and (
             any(_PURCHASE_VERB.search(clause) and _GOLD.search(clause) for clause in clauses)
             or (wants_to_buy and _GOLD.search(normalized))
