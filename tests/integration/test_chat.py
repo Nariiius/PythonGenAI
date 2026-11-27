@@ -402,3 +402,48 @@ def test_unmatched_gold_questions_keep_the_general_risk_answer(client, buyer_a):
     turn = client.post("/chat", headers=buyer_a, json={"message": "Is gold safe?"}).json()
     assert "Returns aren’t guaranteed" in turn["reply"]
     assert "not SEBI-regulated" in turn["reply"]
+
+
+def test_cancel_chat_offers_active_and_paused_sips_and_never_cancels_by_text(client, buyer_a):
+    def ask(message="Cancel my SIP", key="cancel-ask"):
+        return client.post(
+            "/chat", headers={**buyer_a, "Idempotency-Key": key}, json={"message": message}
+        ).json()
+
+    empty = ask()
+    assert empty["intent"] == "sip_cancel" and empty["actions"] == []
+    assert "no active SIPs" in empty["reply"]
+    preview = client.post(
+        "/sips/preview", headers=buyer_a, json={"total_inr": "60", "frequency": "weekly"}
+    ).json()
+    plan = client.post(
+        "/sips", headers=buyer_a, json={"proposal_id": preview["proposal_id"]}
+    ).json()
+    offered = ask(key="cancel-ask-2")
+    [action] = offered["actions"]
+    assert (action["kind"], action["sip_id"]) == ("cancel_sip", plan["sip_id"])
+    assert "₹60.00 weekly" in action["label"]
+    assert client.get(f"/sips/{plan['sip_id']}", headers=buyer_a).json()["status"] == "active"
+
+    paused = client.post(
+        f"/sips/{plan['sip_id']}/pause",
+        headers={**buyer_a, "Idempotency-Key": "pause-for-cancel"},
+        json={"expected_version": action["expected_version"]},
+    ).json()
+    [again] = ask(key="cancel-ask-3")["actions"]
+    assert again["expected_version"] == paused["version"]
+    done = client.post(
+        f"/sips/{plan['sip_id']}/cancel",
+        headers={**buyer_a, "Idempotency-Key": "cancel-it"},
+        json={"expected_version": again["expected_version"]},
+    )
+    assert done.json()["status"] == "cancelled"
+    assert ask(key="cancel-ask-4")["actions"] == []
+
+
+@pytest.mark.parametrize(
+    "message", ["Don't cancel my SIP", "Start a SIP of 200 monthly", "cancel my order"]
+)
+def test_only_an_affirmative_cancel_request_is_a_cancel_intent(client, buyer_a, message):
+    result = client.post("/chat", headers=buyer_a, json={"message": message}).json()
+    assert result["intent"] != "sip_cancel"

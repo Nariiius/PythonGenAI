@@ -268,23 +268,30 @@ def draft_reply(
             },
         )
 
-    if decision.intent == Intent.SIP_PAUSE:
-        plans = list_sips(services, caller, status="active", limit=10, offset=0)
-        if not plans.items:
+    if decision.intent in {Intent.SIP_PAUSE, Intent.SIP_CANCEL}:
+        cancelling = decision.intent == Intent.SIP_CANCEL
+        verb, kind = ("cancel", "cancel_sip") if cancelling else ("pause", "pause_sip")
+        pages = [
+            list_sips(services, caller, status=status, limit=10, offset=0)
+            for status in (("active", "paused") if cancelling else ("active",))
+        ]
+        plans = [plan for page in pages for plan in page.items]
+        has_more = any(page.has_more for page in pages)
+        if not plans:
             return DraftTurn(
                 "Aapka koi active SIP nahi hai." if hinglish else "You have no active SIPs.",
                 decision.intent,
                 decision.language,
                 "answered",
             )
-        multiple = len(plans.items) > 1
+        multiple = len(plans) > 1
         if multiple:
             reply = (
-                "Jo active SIP pause karna hai, woh chunein."
+                f"Jo SIP {verb} karna hai, woh chunein."
                 if hinglish
-                else "Choose the active SIP you want to pause."
+                else f"Choose the SIP you want to {verb}."
             )
-            if plans.has_more:
+            if has_more:
                 reply += (
                     " Baaki plans SIP list mein hain."
                     if hinglish
@@ -292,9 +299,9 @@ def draft_reply(
                 )
         else:
             reply = (
-                "Apne active SIP ki details dekh kar pause confirm karein."
+                f"SIP ki details dekh kar {verb} confirm karein."
                 if hinglish
-                else "Review the details and confirm the pause for your active SIP."
+                else f"Review the details and confirm to {verb} your SIP."
             )
         return DraftTurn(
             reply,
@@ -303,12 +310,12 @@ def draft_reply(
             "clarification" if multiple else "action_pending",
             actions=tuple(
                 Action(
-                    "pause_sip",
-                    f"Pause ₹{plan.total_inr:.2f} {plan.frequency.value} · {plan.sip_id[-8:]}",
+                    kind,
+                    f"{verb.capitalize()} ₹{plan.total_inr:.2f} {plan.frequency.value} · {plan.sip_id[-8:]}",
                     sip_id=plan.sip_id,
                     expected_version=plan.version,
                 )
-                for plan in plans.items
+                for plan in plans
             ),
         )
 

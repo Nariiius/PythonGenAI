@@ -110,6 +110,12 @@ def route_message(text: str) -> RouteDecision:
         and not _NEGATED.search(normalized)
     ):
         return RouteDecision(Intent.SIP_PAUSE, language)
+    if (
+        re.search(r"\b(?:cancel|stop|end|band)\b", normalized)
+        and re.search(r"\bsip\b", normalized)
+        and not _NEGATED.search(normalized)
+    ):
+        return RouteDecision(Intent.SIP_CANCEL, language)
     if re.search(r"\bsip\b", normalized):
         clauses = _CLAUSE_SPLIT.split(normalized)
         if (
