@@ -107,7 +107,9 @@ def amount_slot(text: str, *, schedule: bool = False) -> Decimal | None:
     if len(matches) != 1:
         return None
     match = matches[0]
-    if _WEIGHT_UNIT.match(normalized, match.end()):
+    if _WEIGHT_UNIT.match(normalized, match.end()) or re.match(
+        r"\s*(?:%|percent\b|per cent\b)", normalized[match.end() :]
+    ):
         return None
     raw = match["amount"]
     integer = raw.split(".", 1)[0]
@@ -116,6 +118,18 @@ def amount_slot(text: str, *, schedule: bool = False) -> Decimal | None:
     if len(integer.replace(",", "")) > 16:
         return None
     return Decimal(("-" if match["sign"] or match["inner_sign"] else "") + raw.replace(",", ""))
+
+
+def standalone_rupees(text: str) -> Decimal | None:
+    """Read a short rupee answer only when the entire phrase describes one amount."""
+    value = _expand_scaled_amounts(normalize_text(text)).strip(" !?")
+    if not re.fullmatch(
+        r"(?:(?:rs\.?|inr|₹)\s*)?-?[0-9][0-9,.]*"
+        r"(?:\s*(?:rupees?|rupay[ea]?|rs\.?|inr))?(?: (?:please|instead))?\.?",
+        value,
+    ):
+        return None
+    return amount_slot(text)
 
 
 def frequency_slot(text: str) -> Frequency | None:

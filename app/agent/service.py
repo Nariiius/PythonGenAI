@@ -7,7 +7,7 @@ import re
 import time
 import uuid
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from ..domain.clock import parse_utc, today_ist, utc_now_iso
@@ -490,7 +490,11 @@ def chat_turn(
         if draft.intent == Intent.BUY_INTENT and raw_amount is not None:
             purchase_terms = prepare_purchase(services, Decimal(raw_amount), request_id=request_id)
         elif draft.intent == Intent.SIP_INTENT and raw_amount is not None:
-            requested, anchor = sip_date_slots(message, today_ist(now))
+            if decision.note == "revised_amount":
+                requested = date.fromisoformat(last_proposal["start_date"])
+                anchor = last_proposal["anchor_day"]
+            else:
+                requested, anchor = sip_date_slots(message, today_ist(now))
             sip_request = SipRequest(Decimal(raw_amount), decision.frequency, requested, anchor)
     except DomainError as exc:
         draft = _proposal_error(draft, exc)

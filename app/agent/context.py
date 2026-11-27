@@ -13,7 +13,7 @@ from ..domain.money import parse_amount
 from ..domain.types import DomainError, DraftTurn, Frequency, Intent, Language
 from .guardrails import normalize_text
 from .router import RouteDecision, is_sip_question
-from .slots import amount_slot, frequency_slot
+from .slots import frequency_slot, standalone_rupees
 
 
 def read_preferences(conn, user_id: str, now: datetime) -> dict[str, str]:
@@ -67,15 +67,26 @@ _AMEND = re.compile(
 def read_last_proposal(conn, user_id: str, conversation_id: str, now: datetime) -> dict | None:
     """The newest recent pending purchase or SIP proposal, so "make it 2500" has a target."""
     rows = conn.execute(
-        """SELECT response_json FROM turns
-           WHERE owner_user_id=? AND conversation_id=? AND created_at>=?
-           ORDER BY created_at DESC,rowid DESC LIMIT 5""",
+        """SELECT t.response_json, p.expires_at, p.confirmed_at FROM turns t
+           LEFT JOIN proposals p ON p.proposal_id=json_extract(t.response_json,'$.proposal.proposal_id')
+                                 AND p.owner_user_id=t.owner_user_id
+           WHERE t.owner_user_id=? AND t.conversation_id=? AND t.created_at>=?
+           ORDER BY t.created_at DESC,t.rowid DESC LIMIT 5""",
         (user_id, conversation_id, utc_now_iso(now - timedelta(minutes=10))),
     ).fetchall()
     for row in rows:
-        proposal = json.loads(row["response_json"]).get("proposal")
+        turn = json.loads(row["response_json"])
+        if turn.get("quote"):
+            return {"kind": "quote"}
+        proposal = turn.get("proposal")
         if isinstance(proposal, dict) and proposal.get("status") == "pending":
-            return {"kind": proposal.get("kind"), "frequency": proposal.get("frequency")}
+            if (
+                row["confirmed_at"]
+                or not row["expires_at"]
+                or row["expires_at"] <= utc_now_iso(now)
+            ):
+                return None
+            return proposal
     return None
 
 
@@ -86,20 +97,25 @@ def amend_decision(decision: RouteDecision, text: str, proposal: dict | None) ->
         or decision.security_event
         or decision.intent
         not in {Intent.OFF_TOPIC, Intent.GOLD_QA, Intent.PRICE_QUOTE, Intent.CLARIFY}
-        or not _AMEND.search(normalize_text(text))
+        or decision.document_query
     ):
         return decision
-    if proposal["kind"] == "purchase":
-        amount = amount_slot(text)
-        intent, frequency = Intent.BUY_INTENT, None
-    elif proposal["kind"] == "sip" and proposal.get("frequency") in {f.value for f in Frequency}:
-        amount = amount_slot(text, schedule=True)
-        intent, frequency = Intent.SIP_INTENT, Frequency(proposal["frequency"])
-    else:
+    match = _AMEND.match(normalize_text(text))
+    if not match:
         return decision
+    amount = standalone_rupees(match.string[match.end() :])
     if amount is None:
         return decision
-    return replace(decision, intent=intent, amount=amount, frequency=frequency, note=None)
+    frequency = None
+    if proposal["kind"] == "quote":
+        intent = Intent.PRICE_QUOTE
+    elif proposal["kind"] == "purchase":
+        intent = Intent.BUY_INTENT
+    else:
+        intent, frequency = Intent.SIP_INTENT, Frequency(proposal["frequency"])
+    return replace(
+        decision, intent=intent, amount=amount, frequency=frequency, note="revised_amount"
+    )
 
 
 _FOLLOW_UP = re.compile(
