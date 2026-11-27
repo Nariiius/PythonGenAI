@@ -86,21 +86,20 @@ def test_delete_removes_search_visibility_before_object_cleanup(client, buyer_a,
     assert chunks == 0 and matches == 0
 
 
-def test_upload_indexes_the_last_accepted_passage_and_rejects_truncation(client, buyer_a, services):
-    from app.agent.retrieval import retrieve
-    from app.domain.types import Caller
-
+def test_upload_indexes_the_last_accepted_passage_and_rejects_truncation(client, buyer_a):
     max_words = 96 + 95 * 80
     final_phrase = "opalwatermark"
     accepted_text = "a " * (max_words - 1) + final_phrase
     body = {"title": "Search boundary", "text": accepted_text, "synthetic": True}
     created = client.post("/documents", headers=buyer_a, json=body)
     assert created.status_code == 201
-    identity = client.get("/me", headers=buyer_a).json()
-    owner = Caller(identity["user_id"], "demo", "buyer")
-    search = retrieve(services, owner, final_phrase, private_only=True)
-    assert search[0].document_id == created.json()["document_id"]
-    assert final_phrase in search[0].body
+    answer = client.post(
+        "/chat",
+        headers=buyer_a,
+        json={"message": f"What do my documents say about {final_phrase}?"},
+    ).json()
+    assert answer["citations"][0]["source_id"] == created.json()["document_id"]
+    assert final_phrase in answer["reply"]
     oversized = client.post(
         "/documents", headers=buyer_a, json={**body, "text": accepted_text + " z"}
     )

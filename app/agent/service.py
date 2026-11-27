@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from dataclasses import replace
@@ -148,7 +149,13 @@ def _answer_document_query(
     request_id: str,
 ) -> tuple[DraftTurn, tuple[str, ...]]:
     try:
-        hits = retrieve(services, caller, query, limit=2, private_only=True)
+        wrapper = re.match(
+            r"\s*(?:what (?:do|does) |tell me what )?.+?\b(?:say|says)\s+about\s+(.+)",
+            query,
+            flags=re.IGNORECASE,
+        )
+        topic = wrapper[1] if wrapper else query
+        hits = retrieve(services, caller, topic, limit=2, private_only=True)
     except Exception:
         services.logger.emit(
             "document_search_failed",
