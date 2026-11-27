@@ -22,6 +22,18 @@ _WEIGHT_UNIT = re.compile(
     r"\s*(?:(?:-|/|per)\s*)?(?:g|gms?|grams?|kgs?|kilograms?|oz|ounces?|tolas?)\b"
 )
 _ISO_DATE = re.compile(r"\b[0-9]{4}-[0-9]{2}-[0-9]{2}\b")
+_MONTHS = {
+    "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3, "april": 4,
+    "apr": 4, "may": 5, "june": 6, "jun": 6, "july": 7, "jul": 7, "august": 8, "aug": 8,
+    "september": 9, "sept": 9, "sep": 9, "october": 10, "oct": 10, "november": 11,
+    "nov": 11, "december": 12, "dec": 12,
+}  # fmt: skip
+_MONTH = "|".join(sorted(_MONTHS, key=len, reverse=True))
+_NATURAL_DATE = re.compile(
+    rf"\b(?:(?P<d1>[0-9]{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?(?P<m1>{_MONTH})"
+    rf"(?:,?\s+(?P<y1>[0-9]{{4}}))?"
+    rf"|(?P<m2>{_MONTH})\s+(?P<d2>[0-9]{{1,2}})(?:st|nd|rd|th)?(?:,?\s+(?P<y2>[0-9]{{4}}))?)\b"
+)
 _ANCHOR_DAY = re.compile(r"\b(?:from|on|day)\s+(?:the\s+)?([0-9]{1,2})(?:st|nd|rd|th)?\b")
 
 
@@ -76,10 +88,14 @@ def _expand_scaled_amounts(normalized: str) -> str:
     return _SCALED_WORDS.sub(words, _SCALED_DIGITS.sub(digits, normalized))
 
 
+def _strip_dates(normalized: str) -> str:
+    return _NATURAL_DATE.sub(" ", _ISO_DATE.sub(" ", normalized))
+
+
 def amount_slot(text: str, *, schedule: bool = False) -> Decimal | None:
     normalized = normalize_text(text).translate(str.maketrans("−–—‒", "----"))
     if schedule:
-        normalized = _ANCHOR_DAY.sub(" ", _ISO_DATE.sub(" ", normalized))
+        normalized = _ANCHOR_DAY.sub(" ", _strip_dates(normalized))
     if _FOREIGN_CURRENCY.search(normalized) or any(
         char != "₹" and unicodedata.category(char) == "Sc" for char in normalized
     ):
@@ -114,36 +130,59 @@ def frequency_slot(text: str) -> Frequency | None:
 
 
 def anchor_day_slot(text: str) -> int | None:
-    match = _ANCHOR_DAY.search(_ISO_DATE.sub(" ", normalize_text(text)))
+    match = _ANCHOR_DAY.search(_strip_dates(normalize_text(text)))
     return int(match.group(1)) if match else None
 
 
 _RELATIVE_SIP_START = re.compile(r"\b(?:today|tomorrow|yesterday|aaj)\b")
 _DATE_CUE = re.compile(
-    r"\b(?:start(?:ing)? (?:on|from)|begin(?:ning)?|effective|from|on|next|kal|parso|"
+    r"\b(?:(?:start(?:ing)?|from|in|on|next) may|start(?:ing)? (?:on|from)|begin(?:ning)?|effective|from|on|next|kal|parso|"
     r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
     r"january|february|march|april|june|july|august|september|october|november|december)\b"
 )
 
 
+def _natural_date(match: re.Match[str], today: date) -> date:
+    day = int(match["d1"] or match["d2"])
+    month = _MONTHS[match["m1"] or match["m2"]]
+    year = match["y1"] or match["y2"]
+    try:
+        if year:
+            return date(int(year), month, day)
+        candidate = date(today.year, month, day)
+        return candidate if candidate >= today else date(today.year + 1, month, day)
+    except ValueError:
+        raise _start_unclear() from None
+
+
+def _start_unclear() -> DomainError:
+    return DomainError(
+        "sip_start_unclear",
+        "Please specify the start date as YYYY-MM-DD, a date like 5 March 2027, "
+        "today, tomorrow or yesterday.",
+        status=422,
+    )
+
+
 def sip_date_slots(text: str, today: date) -> tuple[date | None, int | None]:
     normalized = normalize_text(text)
-    dates = _ISO_DATE.findall(normalized)
+    iso_dates = _ISO_DATE.findall(normalized)
+    natural = list(_NATURAL_DATE.finditer(_ISO_DATE.sub(" ", normalized)))
     relatives = _RELATIVE_SIP_START.findall(normalized)
     anchor = anchor_day_slot(text)
-    if len(dates) + len(relatives) <= 1 and not re.search(r"\b(?:kal|parso)\b", normalized):
-        if dates:
+    if len(iso_dates) + len(natural) + len(relatives) <= 1 and not re.search(
+        r"\b(?:kal|parso)\b", normalized
+    ):
+        if iso_dates:
             try:
-                return date.fromisoformat(dates[0]), anchor
+                return date.fromisoformat(iso_dates[0]), anchor
             except ValueError:
                 pass
+        elif natural:
+            return _natural_date(natural[0], today), anchor
         elif relatives:
             offset = {"today": 0, "aaj": 0, "tomorrow": 1, "yesterday": -1}[relatives[0]]
             return today + timedelta(days=offset), anchor
         elif not _DATE_CUE.search(_ANCHOR_DAY.sub(" ", normalized)):
             return None, anchor
-    raise DomainError(
-        "sip_start_unclear",
-        "Please specify the start date as YYYY-MM-DD, today, tomorrow or yesterday.",
-        status=422,
-    )
+    raise _start_unclear()
