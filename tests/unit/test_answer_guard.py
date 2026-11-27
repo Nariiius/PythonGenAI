@@ -53,6 +53,9 @@ def test_negated_guarantee_wording_is_allowed():
         "you could hold it. What is your goal?"
     )
     assert accept(text) is not None
+    hinglish = "Gold mein koi guaranteed return nahi hota, prices upar-neeche ho sakte hain."
+    assert accept(hinglish, message="kya gold safe hai?") == hinglish
+    assert accept("Gold returns are guaranteed, nahi?") is None
 
 
 def test_numbers_must_come_from_the_facts_or_the_user():
