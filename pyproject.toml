@@ -1,0 +1,44 @@
+[project]
+name = "simplify-gold-demo"
+version = "0.1.0"
+description = "Deterministic digital-gold purchase and SIP backend with a bilingual offline agent."
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi==0.115.6",
+  "pydantic==2.10.4",
+  "pydantic-settings==2.7.0",
+  "uvicorn[standard]==0.34.0",
+  "cryptography==44.0.0",
+  "boto3==1.35.90",
+  "structlog==24.4.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "httpx==0.28.1",
+  "pytest==8.3.4",
+  "ruff==0.8.6",
+]
+live = [
+  "google-genai>=1.0.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+  "live_llm: opt-in tests that call a hosted model",
+  "real_adapters: tests that need SeaweedFS or the pinned embedding model",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+exclude = [".venv", "data", "logs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.ruff.format]
+quote-style = "double"
