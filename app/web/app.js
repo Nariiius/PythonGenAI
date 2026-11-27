@@ -4,6 +4,8 @@ let bearerToken = "";
 let userId = "";
 let conversationId = "";
 let sessionGeneration = 0;
+let pendingChat = null;
+const actionRequests = new Map();
 
 const byId = (id) => document.getElementById(id);
 
@@ -12,16 +14,41 @@ function resetAccount() {
   bearerToken = "";
   userId = "";
   conversationId = "";
+  pendingChat = null;
+  actionRequests.clear();
   byId("token").value = "";
   byId("message").value = "";
+  byId("message").disabled = true;
   byId("messages").replaceChildren();
   byId("ledger").textContent = "Connect to load your activity.";
   byId("sips").textContent = "No SIPs loaded.";
   byId("connection").textContent = "Not connected";
   byId("send").disabled = true;
+  byId("send").textContent = "Send";
   byId("refresh").disabled = true;
   byId("disconnect").disabled = true;
   return sessionGeneration;
+}
+
+class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function retryable(error) {
+  return !(error instanceof ApiError)
+    || [408, 425, 429].includes(error.status)
+    || error.status >= 500;
+}
+
+function postOptions(request) {
+  return {
+    method: "POST",
+    headers: { "Idempotency-Key": request.key },
+    body: request.body,
+  };
 }
 
 async function api(path, options = {}) {
@@ -34,7 +61,7 @@ async function api(path, options = {}) {
     : await response.text();
   if (!response.ok) {
     const message = typeof payload === "object" ? payload.error?.message : payload;
-    throw new Error(message || `Request failed (${response.status})`);
+    throw new ApiError(response.status, message || `Request failed (${response.status})`);
   }
   return payload;
 }
@@ -50,49 +77,51 @@ function addLine(kind, text) {
 
 function addAction(line, action) {
   const session = sessionGeneration;
+  const proposals = { confirm_purchase: "/purchases", confirm_sip: "/sips" };
+  const transition = { pause_sip: "pause", resume_sip: "resume", cancel_sip: "cancel" }[action.kind];
+  const path = proposals[action.kind]
+    || (transition && `/sips/${encodeURIComponent(action.sip_id)}/${transition}`);
+  if (!path) return;
+  const body = JSON.stringify(proposals[action.kind]
+    ? { proposal_id: action.proposal_id }
+    : { expected_version: action.expected_version });
+  const identity = `${path}:${body}`;
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = action.label;
+  button.disabled = actionRequests.get(identity)?.finished || false;
   button.addEventListener("click", async () => {
     if (session !== sessionGeneration || !userId) return;
+    let request = actionRequests.get(identity);
+    if (request?.sending || request?.finished) return;
+    if (!request) {
+      if (transition === "cancel" && !window.confirm("Cancel this SIP? Future instalments will stop.")) return;
+      request = { key: crypto.randomUUID(), body };
+      actionRequests.set(identity, request);
+    }
+    request.sending = true;
     button.disabled = true;
     try {
-      let path;
-      let body;
-      if (action.kind === "confirm_purchase") {
-        path = "/purchases";
-        body = { proposal_id: action.proposal_id };
-      } else if (action.kind === "confirm_sip") {
-        path = "/sips";
-        body = { proposal_id: action.proposal_id };
-      } else if (action.kind === "pause_sip") {
-        path = `/sips/${encodeURIComponent(action.sip_id)}/pause`;
-        body = { expected_version: action.expected_version };
-      } else if (action.kind === "resume_sip") {
-        path = `/sips/${encodeURIComponent(action.sip_id)}/resume`;
-        body = { expected_version: action.expected_version };
-      } else if (action.kind === "cancel_sip") {
-        if (!window.confirm("Cancel this SIP? Future instalments will stop.")) return;
-        path = `/sips/${encodeURIComponent(action.sip_id)}/cancel`;
-        body = { expected_version: action.expected_version };
-      } else {
-        throw new Error("This action is not supported by the demo.");
-      }
-      const result = await api(path, {
-        method: "POST",
-        headers: { "Idempotency-Key": crypto.randomUUID() },
-        body: JSON.stringify(body),
-      });
+      const result = await api(path, postOptions(request));
       if (session !== sessionGeneration) return;
+      request.finished = true;
       addLine("assistant", result.status === "committed"
         ? `Purchase recorded. ${result.breakdown.total_inr} INR · ${result.breakdown.grams} g`
-        : result.sip_id ? `SIP ${result.status}. Next run: ${result.next_run_date || "none"}`
-          : `SIP status: ${result.status}`);
+        : `SIP ${result.status}. Next run: ${result.next_run_date || "none"}`);
+    } catch (error) {
+      if (session !== sessionGeneration) return;
+      request.finished = !retryable(error);
+      if (!request.finished) button.textContent = `Retry ${action.label.toLowerCase()}`;
+      addLine("error", error.message);
+      return;
+    } finally {
+      request.sending = false;
+      button.disabled = request.finished || false;
+    }
+    try {
       await refreshAccount(session);
     } catch (error) {
       if (session === sessionGeneration) addLine("error", error.message);
-    } finally {
-      button.disabled = false;
     }
   });
   line.append(button);
@@ -187,6 +216,7 @@ byId("connect").addEventListener("click", async () => {
     userId = identity.user_id;
     byId("connection").textContent = `Connected as ${identity.role}`;
     byId("send").disabled = false;
+    byId("message").disabled = false;
     byId("refresh").disabled = false;
   } catch (error) {
     if (session === sessionGeneration) {
@@ -213,22 +243,40 @@ byId("refresh").addEventListener("click", async () => {
 });
 byId("chat-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (!userId || pendingChat?.sending) return;
   const input = byId("message");
-  const message = input.value.trim();
-  if (!message || !userId) return;
+  const send = byId("send");
   const session = sessionGeneration;
-  input.value = "";
-  addLine("user", message);
-  try {
-    const turn = await api("/chat", {
-      method: "POST",
-      headers: { "Idempotency-Key": crypto.randomUUID() },
+  if (!pendingChat) {
+    const message = input.value.trim();
+    if (!message) return;
+    pendingChat = {
+      key: crypto.randomUUID(),
       body: JSON.stringify({ message, conversation_id: conversationId || null }),
-    });
+    };
+    input.value = "";
+    addLine("user", message);
+  }
+  const request = pendingChat;
+  request.sending = true;
+  input.disabled = true;
+  send.disabled = true;
+  try {
+    const result = await api("/chat", postOptions(request));
     if (session !== sessionGeneration) return;
-    conversationId = turn.conversation_id;
-    showTurn(turn);
+    conversationId = result.conversation_id;
+    showTurn(result);
+    if (result.outcome !== "unavailable") pendingChat = null;
   } catch (error) {
-    if (session === sessionGeneration) addLine("error", error.message);
+    if (session !== sessionGeneration) return;
+    if (!retryable(error)) pendingChat = null;
+    addLine("error", error.message);
+  } finally {
+    if (session === sessionGeneration) {
+      request.sending = false;
+      input.disabled = Boolean(pendingChat);
+      send.disabled = false;
+      send.textContent = pendingChat ? "Retry" : "Send";
+    }
   }
 });

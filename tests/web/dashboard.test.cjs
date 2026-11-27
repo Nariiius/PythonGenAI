@@ -159,3 +159,42 @@ test("buyer sees exact terms alongside each confirmation button", async () => {
   assert.match(card.textContent, /Confirm before 2027-02-01T00:05:00Z/);
   assert.equal(card.children[0].textContent, "Confirm");
 });
+
+test("lost chat and purchase responses retry exactly the same bodies and keys", async () => {
+  const committed = new Map();
+  const calls = { "/chat": [], "/purchases": [] };
+  const screen = loadDashboard((url, options) => {
+    if (url === "/me") return json({ user_id: "a", role: "buyer" });
+    if (!calls[url]) return json({ items: [] });
+    const key = options.headers.get("Idempotency-Key");
+    calls[url].push({ key, body: options.body });
+    if (committed.has(key)) return json(committed.get(key));
+    const receipt = {
+      status: "committed",
+      ledger_tx_id: "only-receipt",
+      breakdown: { total_inr: "500.00", grams: "0.0625" },
+    };
+    const result = url === "/chat" ? {
+      ...turn("only-conversation", "Review your proposal"),
+      actions: [{ kind: "confirm_purchase", label: "Confirm purchase", proposal_id: "only-proposal" }],
+    } : receipt;
+    committed.set(key, result);
+    throw new TypeError("Connection lost after server commit");
+  });
+
+  await screen.connect("a");
+  await screen.chat("Buy ₹500 of gold");
+  assert.equal(screen.id("send").textContent, "Retry");
+  await screen.id("chat-form").dispatch("submit");
+  assert.equal(screen.id("send").textContent, "Send");
+  assert.deepEqual(calls["/chat"][0], calls["/chat"][1]);
+
+  const button = screen.id("messages").children.at(-1).children.at(-1);
+  await button.dispatch("click");
+  assert.equal(button.textContent, "Retry confirm purchase");
+  await button.dispatch("click");
+  assert.deepEqual(calls["/purchases"][0], calls["/purchases"][1]);
+  assert.equal(committed.size, 2);
+  assert.match(screen.id("messages").textContent, /Purchase recorded/);
+  assert.equal(button.disabled, true);
+});
