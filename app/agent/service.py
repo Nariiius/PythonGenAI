@@ -44,6 +44,7 @@ from .context import (
     resolve_language,
 )
 from .facts import fact_texts
+from .guardrails import normalize_text
 from .interpret import interpret_message
 from .replies import draft_reply
 from .retrieval import retrieve
@@ -55,7 +56,23 @@ def _safe_message(intent: str, text: str) -> str:
     return f"{intent} chars={len(text)}"
 
 
-_KEEP_VERBATIM = {"confirmation_requires_button", "multiple_requests", "ack"}
+_KEEP_VERBATIM = {"confirmation_requires_button", "multiple_requests"}
+_CASUAL_ASSENT = frozenset(
+    {
+        "yes",
+        "yeah",
+        "yep",
+        "yes please",
+        "ok",
+        "okay",
+        "sure",
+        "go ahead",
+        "haan",
+        "han",
+        "ha",
+        "theek hai",
+    }
+)
 
 
 def _model_task(decision, draft: DraftTurn) -> str | None:
@@ -453,10 +470,25 @@ def chat_turn(
         last_actions = conn.execute(
             """SELECT json_array_length(response_json,'$.actions') FROM turns
                WHERE owner_user_id=? AND conversation_id=? AND created_at>=?
+                 AND json_extract(response_json,'$.proposal.proposal_id') IS NULL
                ORDER BY created_at DESC,rowid DESC LIMIT 1""",
             (caller.user_id, active_conversation_id, utc_now_iso(now - timedelta(minutes=10))),
         ).fetchone()
-        pending_action = bool(last_actions and (last_actions[0] or 0) > 0)
+        pending_proposal = conn.execute(
+            """SELECT 1 FROM proposals p
+               JOIN turns t ON json_extract(t.response_json,'$.proposal.proposal_id')=p.proposal_id
+                           AND t.owner_user_id=p.owner_user_id
+               WHERE p.owner_user_id=? AND t.conversation_id=? AND t.created_at>=?
+                 AND p.confirmed_at IS NULL AND p.expires_at>?
+               LIMIT 1""",
+            (
+                caller.user_id,
+                active_conversation_id,
+                utc_now_iso(now - timedelta(minutes=10)),
+                utc_now_iso(now),
+            ),
+        ).fetchone()
+        pending_confirmable = bool(pending_proposal or (last_actions and (last_actions[0] or 0) > 0))
     conversation_intent = replace(
         intent, scope_kind="conversation", scope_id=active_conversation_id
     )
@@ -480,11 +512,18 @@ def chat_turn(
         )
     if (
         decision.note == "confirm_in_chat"
-        and last_proposal is None
-        and not pending_action
-        and message.strip(" .!?,").casefold() in {"ok", "okay", "sure", "theek hai"}
+        and not pending_confirmable
+        and normalize_text(message).strip(" .!?,") in _CASUAL_ASSENT
     ):
-        decision = replace(decision, note="ack")
+        if (
+            last_reply is not None
+            and "?" in last_reply[0]
+            and last_reply[1] in {Intent.GOLD_QA.value, Intent.CLARIFY.value, Intent.OFF_TOPIC.value}
+            and services.text_generator is not None
+        ):
+            decision = replace(decision, intent=Intent.GOLD_QA, note="follow_up_assent")
+        else:
+            decision = replace(decision, note="ack")
     draft = draft_reply(
         services,
         caller,

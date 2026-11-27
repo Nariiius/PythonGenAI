@@ -391,14 +391,14 @@ def draft_reply(
             )
         return DraftTurn(reply, decision.intent, decision.language, "clarification")
 
-    if decision.intent == Intent.CLARIFY and decision.note == "ack":
+    if decision.note in {"ack", "follow_up_assent"}:
         return DraftTurn(
             "Theek hai! Digital gold ke baare mein koi sawaal ho, ya quote ya SIP plan dekhna ho toh batayein."
             if hinglish
             else "Got it! Let me know if you have questions about digital gold, or share a rupee amount for a quote or SIP.",
             decision.intent,
             decision.language,
-            "clarification",
+            "answered" if decision.intent == Intent.GOLD_QA else "clarification",
             reason_code="ack",
         )
 
