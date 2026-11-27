@@ -99,3 +99,33 @@ def test_devanagari_gold_questions_reach_gold_answers(message):
 
 def test_bare_devanagari_gold_asks_what_the_user_wants():
     assert route_message("सोना").intent == Intent.CLARIFY
+
+
+@pytest.mark.parametrize(
+    ("message", "amount"),
+    [
+        ("mujhe 500 ka sona chahiye", 500),
+        ("sona lena hai 500 ka", 500),
+        ("ek hazaar ka gold khareedna hai", 1000),
+        ("500 ka gold chahiye", 500),
+        ("मुझे 500 रुपये का सोना चाहिए", 500),
+    ],
+)
+def test_hinglish_wants_with_an_amount_are_purchase_requests(message, amount):
+    decision = route_message(message)
+    assert decision.intent == Intent.BUY_INTENT
+    assert decision.amount == amount
+    assert decision.language == Language.HINGLISH
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "sona chahiye kya 500 ka?",
+        "500 ka sona nahi chahiye",
+        "mujhe sona chahiye",
+        "bhai sona lena chahiye ya nahi abhi?",
+    ],
+)
+def test_hinglish_questions_negations_and_amountless_wants_do_not_buy(message):
+    assert route_message(message).intent == Intent.GOLD_QA

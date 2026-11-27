@@ -22,7 +22,11 @@ class RouteDecision:
     document_query: bool = False
 
 
-_PURCHASE_VERB = re.compile(r"\b(?:buy|purchase|le lo|lelo|kharid\w*)\b|खरीद")
+_PURCHASE_VERB = re.compile(r"\b(?:buy|purchase|le lo|lelo|kharid\w*|khareed\w*)\b|खरीद")
+# These Hinglish phrases are only purchase requests when a rupee amount is given and the text
+# is not a question ("sona lena chahiye kya?").
+_HINGLISH_WANT = re.compile(r"\b(?:lena|lene|chahiye|chahie|dena|de do|dedo)\b|चाहिए")
+_QUESTION = re.compile(r"\?|\b(?:kya|ya|kaise|kyun|kyu|kitna|kab)\b|क्या")
 _GOLD = re.compile(r"\b(?:gold|sona)\b|सोना|सोने")
 _HINGLISH_WORD = re.compile(
     r"\b(?:bhai|sona|chahiye|chahie|lelo|le lo|rupay|rupaye|rupaiye|mere|meri|mujhe|mein|"
@@ -96,8 +100,13 @@ def route_message(text: str) -> RouteDecision:
             Intent.SIP_INTENT, language, amount_slot(text, schedule=True), frequency_slot(text)
         )
     amount = amount_slot(text)
+    wants_to_buy = (
+        amount is not None
+        and bool(_HINGLISH_WANT.search(normalized))
+        and not _QUESTION.search(normalized)
+    )
     is_quote_question = normalized.startswith(("how much", "kitna")) or (
-        "ka gold" in normalized and not _PURCHASE_VERB.search(normalized)
+        "ka gold" in normalized and not _PURCHASE_VERB.search(normalized) and not wants_to_buy
     )
     if amount is not None and is_quote_question and _GOLD.search(normalized):
         return RouteDecision(Intent.PRICE_QUOTE, language, amount)
@@ -115,7 +124,10 @@ def route_message(text: str) -> RouteDecision:
     if (
         not _NEGATED.search(normalized)
         and not normalized.startswith(("should ", "can ", "would ", "could ", "if "))
-        and any(_PURCHASE_VERB.search(clause) and _GOLD.search(clause) for clause in clauses)
+        and (
+            any(_PURCHASE_VERB.search(clause) and _GOLD.search(clause) for clause in clauses)
+            or (wants_to_buy and _GOLD.search(normalized))
+        )
     ):
         return RouteDecision(Intent.BUY_INTENT, language, amount)
     if "invest" in normalized and amount is not None and not _NEGATED.search(normalized):

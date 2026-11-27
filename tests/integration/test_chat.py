@@ -340,3 +340,14 @@ def test_chat_visible_reply_and_language(client, buyer_a, message, language, int
     if intent == "price_quote":
         assert turn["price"]["price_inr_per_gram"] == "7768.00"
         assert turn["quote"] is None
+
+
+def test_hinglish_amount_in_words_creates_one_confirmable_quote(client, buyer_a, db):
+    turn = client.post(
+        "/chat", headers=buyer_a, json={"message": "ek hazaar ka gold khareedna hai"}
+    ).json()
+    assert turn["intent"] == "buy_intent"
+    assert turn["language"] == "hinglish"
+    assert turn["proposal"]["breakdown"]["total_inr"] == "1000.00"
+    assert [action["kind"] for action in turn["actions"]] == ["confirm_purchase"]
+    assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
