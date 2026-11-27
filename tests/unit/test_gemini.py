@@ -226,3 +226,14 @@ def test_a_hanging_model_is_abandoned_after_the_attempt_deadline():
     assert time.monotonic() - started < 0.4
     assert models.calls == ["primary", "backup"]
     generator.close()
+
+
+def test_interpret_asks_for_json_labels_only_and_sends_just_the_message():
+    models = SequencedModels({"primary": reply('{"intent": "buy", "frequency": null}')})
+    result = make_generator(models).interpret(message="1500 ka gold chahiye")
+    call = models.calls[0]
+    assert json.loads(result.text)["intent"] == "buy"
+    assert json.loads(call["contents"]) == {"user_message": "1500 ka gold chahiye"}
+    assert call["config"]["response_mime_type"] == "application/json"
+    assert call["config"]["temperature"] == 0.0
+    assert "Do not extract amounts" in call["config"]["system_instruction"]
