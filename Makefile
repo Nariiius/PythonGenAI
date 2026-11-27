@@ -1,4 +1,4 @@
-.PHONY: up down reset-demo verify test lint trace run-due gc backup
+.PHONY: up down reset-demo verify test eval lint trace run-due gc backup
 
 up:
 	docker compose up -d --build
@@ -14,6 +14,9 @@ verify:
 
 test:
 	docker compose run --build --rm --no-deps checks python -m pytest -q -m "not live_llm and not real_adapters"
+
+eval:
+	docker compose run --build --rm --no-deps checks python -m pytest -q tests/integration/test_assignment_evaluation.py
 
 lint:
 	docker compose run --build --rm --no-deps checks python -m ruff check .
