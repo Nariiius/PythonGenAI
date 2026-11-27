@@ -9,17 +9,17 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class Frequency(str, Enum):
+class Frequency(StrEnum):
     DAILY = "daily"
     WEEKLY = "weekly"
     MONTHLY = "monthly"
 
 
-class Intent(str, Enum):
+class Intent(StrEnum):
     GOLD_QA = "gold_qa"
     PRICE_QUOTE = "price_quote"
     BUY_INTENT = "buy_intent"
@@ -32,7 +32,7 @@ class Intent(str, Enum):
     CLARIFY = "clarify"
 
 
-class Language(str, Enum):
+class Language(StrEnum):
     EN = "en"
     HINGLISH = "hinglish"
 

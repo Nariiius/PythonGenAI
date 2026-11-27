@@ -14,6 +14,7 @@ from ..domain.purchases import preview_purchase
 from ..domain.serializers import turn_dict
 from ..domain.sips import preview_sip
 from ..domain.types import Action, Caller, DomainError, DraftTurn, SipRequest, Turn
+from ..infra.budgets import take_budget
 from ..infra.db import write_tx
 from ..services import AppServices
 from .guardrails import normalize_text
@@ -52,19 +53,43 @@ def chat_turn(
         )
         return apply_replay(replay.payload), True
 
+    budget = take_budget(
+        services,
+        caller,
+        bucket="chat",
+        now=now,
+        caller_limit=services.settings.chat_rate_per_minute,
+        global_limit=services.settings.chat_global_per_minute,
+        window_seconds=60,
+    )
+    if not budget.allowed:
+        raise DomainError(
+            "rate_limited",
+            "Chat request limit reached. Retry after the current minute window.",
+            status=429,
+            details={"retry_after_seconds": budget.retry_after_seconds},
+        )
+
     with write_tx(services.connect) as conn:
         if conversation_id:
             row = conn.execute(
-                "SELECT conversation_id FROM conversations WHERE conversation_id=? AND owner_user_id=?",
-                (conversation_id, caller.user_id),
+                """SELECT conversation_id FROM conversations
+                   WHERE conversation_id=? AND owner_user_id=? AND expires_at>?""",
+                (conversation_id, caller.user_id, utc_now_iso(now)),
             ).fetchone()
             if row is None:
                 raise DomainError("not_found", "Conversation not found.", status=404)
             active_conversation_id = conversation_id
         else:
+            conn.execute(
+                """UPDATE conversations SET is_default=0
+                   WHERE owner_user_id=? AND is_default=1 AND expires_at<=?""",
+                (caller.user_id, utc_now_iso(now)),
+            )
             row = conn.execute(
-                "SELECT conversation_id FROM conversations WHERE owner_user_id=? AND is_default=1",
-                (caller.user_id,),
+                """SELECT conversation_id FROM conversations
+                   WHERE owner_user_id=? AND is_default=1 AND expires_at>?""",
+                (caller.user_id, utc_now_iso(now)),
             ).fetchone()
             if row:
                 active_conversation_id = row["conversation_id"]
@@ -84,6 +109,9 @@ def chat_turn(
         stored = find_replay(conn, intent, now)
         if stored:
             return apply_replay(stored.payload), True
+    conversation_intent = replace(
+        intent, scope_kind="conversation", scope_id=active_conversation_id
+    )
 
     decision = route_message(message)
     draft = draft_reply(services, caller, decision, message)
@@ -98,6 +126,8 @@ def chat_turn(
                 {"total_inr": format(amount, ".2f")},
                 f"chat-proposal:{intent.key_digest}",
                 secret=services.secret,
+                scope_kind="conversation",
+                scope_id=active_conversation_id,
             )
             proposal_payload, _ = preview_purchase(
                 services, caller, amount, internal_intent, request_id=request_id
@@ -138,6 +168,8 @@ def chat_turn(
                 },
                 f"chat-sip:{intent.key_digest}",
                 secret=services.secret,
+                scope_kind="conversation",
+                scope_id=active_conversation_id,
             )
             proposal_payload, _ = preview_sip(
                 services,
@@ -228,7 +260,12 @@ def chat_turn(
             },
         )
         save_result(
-            conn, intent, payload, now, http_status=200, expires_at=now + timedelta(seconds=60)
+            conn,
+            conversation_intent,
+            payload,
+            now,
+            http_status=200,
+            expires_at=now + timedelta(seconds=60),
         )
     services.logger.emit(
         "chat_routed",
