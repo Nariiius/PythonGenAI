@@ -6,7 +6,7 @@ import json
 import sqlite3
 import uuid
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from ..infra.db import write_tx
@@ -119,14 +119,51 @@ def _receipt(row: sqlite3.Row) -> Receipt:
     )
 
 
-def prepare_sip(services, request: SipRequest) -> ScheduleTerms:
+def prepare_sip(services, request: SipRequest, *, now: datetime) -> ScheduleTerms:
     total = parse_amount(
         format(request.total_inr, "f"),
         minimum=services.settings.min_purchase_inr,
         maximum=services.settings.max_purchase_inr,
     )
     normalized = SipRequest(total, request.frequency, request.start_date, request.anchor_day)
-    return plan_schedule(normalized, today_ist(services.clock.now()))
+    return plan_schedule(normalized, today_ist(now))
+
+
+def store_sip_proposal(
+    conn, services, caller: Caller, request: SipRequest, *, now: datetime, request_id: str
+) -> dict:
+    terms = prepare_sip(services, request, now=now)
+    expires = now + timedelta(seconds=services.settings.sip_proposal_ttl_seconds)
+    terms = replace(terms, created_at=now, expires_at=expires)
+    proposal = SipProposal(str(uuid.uuid4()), terms, now, expires)
+    conn.execute(
+        "INSERT INTO proposals(proposal_id,owner_user_id,kind,terms_json,created_at,expires_at) "
+        "VALUES (?,?,'sip',?,?,?)",
+        (
+            proposal.proposal_id,
+            caller.user_id,
+            _terms_json(terms),
+            utc_now_iso(now),
+            utc_now_iso(expires),
+        ),
+    )
+    from ..infra.audit import record
+
+    record(
+        conn,
+        event_type="proposal_created",
+        request_id=request_id,
+        user_id=caller.user_id,
+        occurred_at=now,
+        fields={
+            "proposal_id": proposal.proposal_id,
+            "kind": "sip",
+            "total_inr": format(terms.total_inr, ".2f"),
+            "frequency": terms.frequency.value,
+            "start_date": terms.start_date.isoformat(),
+        },
+    )
+    return sip_proposal_dict(proposal)
 
 
 def preview_sip(
@@ -135,45 +172,15 @@ def preview_sip(
     stored = _replay(services, intent, request_id, "sip.preview")
     if stored:
         return apply_replay(stored.payload), True
-    terms = prepare_sip(services, request)
-    now = services.clock.now()
-    expires = now + timedelta(seconds=services.settings.sip_proposal_ttl_seconds)
-    proposal = SipProposal(str(uuid.uuid4()), terms, now, expires)
-    terms = replace(terms, created_at=now, expires_at=expires)
-    proposal = SipProposal(proposal.proposal_id, terms, now, expires)
-    payload = sip_proposal_dict(proposal)
     with write_tx(services.connect) as conn:
+        now = services.clock.now()
         stored = find_replay(conn, intent, now)
         if stored:
             return apply_replay(stored.payload), True
-        conn.execute(
-            "INSERT INTO proposals(proposal_id,owner_user_id,kind,terms_json,created_at,expires_at) "
-            "VALUES (?,?,'sip',?,?,?)",
-            (
-                proposal.proposal_id,
-                caller.user_id,
-                _terms_json(terms),
-                utc_now_iso(now),
-                utc_now_iso(expires),
-            ),
+        payload = store_sip_proposal(conn, services, caller, request, now=now, request_id=request_id)
+        save_result(
+            conn, intent, payload, now, http_status=201, expires_at=parse_utc(payload["expires_at"])
         )
-        from ..infra.audit import record
-
-        record(
-            conn,
-            event_type="proposal_created",
-            request_id=request_id,
-            user_id=caller.user_id,
-            occurred_at=now,
-            fields={
-                "proposal_id": proposal.proposal_id,
-                "kind": "sip",
-                "total_inr": format(terms.total_inr, ".2f"),
-                "frequency": terms.frequency.value,
-                "start_date": terms.start_date.isoformat(),
-            },
-        )
-        save_result(conn, intent, payload, now, http_status=201, expires_at=expires)
     return payload, False
 
 

@@ -7,12 +7,12 @@ import sqlite3
 import uuid
 from contextlib import suppress
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from ..infra.db import write_tx
 from .clock import parse_utc, utc_now_iso
-from .guards import require_writes_allowed
+from .guards import price_outage, require_writes_allowed
 from .idempotency import (
     ReplayIntent,
     StoredResponse,
@@ -21,7 +21,7 @@ from .idempotency import (
     save_result,
 )
 from .money import calculate_purchase, parse_amount
-from .pricing import check_locked_price, fetch_price, provider_available
+from .pricing import check_locked_price, fetch_price
 from .serializers import money_dict, proposal_dict, receipt_dict
 from .types import (
     Caller,
@@ -131,14 +131,18 @@ def prepare_purchase(services, total: Decimal, *, request_id: str = "internal") 
     )
 
 
-def _insert_proposal(
+def store_purchase_proposal(
     conn,
     services,
     caller: Caller,
     terms: PurchaseTerms,
     *,
+    now: datetime,
     request_id: str,
-) -> PurchaseProposal:
+) -> dict:
+    available = not (services.settings.simulate_price_outage or price_outage(conn))
+    locked = check_locked_price(terms, now, provider_is_available=available)
+    terms = replace(terms, price=locked)
     proposal_id = str(uuid.uuid4())
     conn.execute(
         """
@@ -169,11 +173,13 @@ def _insert_proposal(
             "price_inr_per_gram": format(terms.price.price_inr_per_gram, ".2f"),
         },
     )
-    return PurchaseProposal(
-        proposal_id=proposal_id,
-        terms=terms,
-        created_at=terms.created_at,
-        expires_at=terms.expires_at,
+    return proposal_dict(
+        PurchaseProposal(
+            proposal_id=proposal_id,
+            terms=terms,
+            created_at=terms.created_at,
+            expires_at=terms.expires_at,
+        )
     )
 
 
@@ -203,11 +209,9 @@ def preview_purchase(
                 idempotency_key=intent.key_digest,
             )
             return apply_replay(stored.payload), True
-        available = provider_available(services)
-        locked = check_locked_price(terms, now, provider_is_available=available)
-        terms = replace(terms, price=locked)
-        proposal = _insert_proposal(conn, services, caller, terms, request_id=request_id)
-        payload = proposal_dict(proposal)
+        payload = store_purchase_proposal(
+            conn, services, caller, terms, now=now, request_id=request_id
+        )
         expires_at = (
             None if intent.explicit else min(terms.expires_at, now + timedelta(seconds=60))
         )
@@ -216,9 +220,9 @@ def preview_purchase(
         "proposal_created",
         request_id=request_id,
         user_id=caller.user_id,
-        proposal_id=proposal.proposal_id,
-        price_source=locked.price_source,
-        price_inr_per_gram=format(locked.price_inr_per_gram, ".2f"),
+        proposal_id=payload["proposal_id"],
+        price_source=payload["price"]["price_source"],
+        price_inr_per_gram=payload["price"]["price_inr_per_gram"],
     )
     return payload, False
 
