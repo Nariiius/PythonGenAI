@@ -1,0 +1,8 @@
+[
+  {"id": 1, "name": "monthly day-31 SIP", "messages": ["Start a SIP of Rs 500 in gold every month from the 31st", "yes"], "intent": "sip_intent"},
+  {"id": 2, "name": "daily SIP", "messages": ["SIP of Rs 100 daily", "yes"], "intent": "sip_intent"},
+  {"id": 3, "name": "weekly SIP with past start", "messages": ["Set up a SIP of 1000 weekly starting yesterday", "yes"], "intent": "sip_intent"},
+  {"id": 4, "name": "pause active SIP", "messages": ["Pause my SIP"], "intent": "sip_pause"},
+  {"id": 5, "name": "repeat SIP request", "messages": ["Start a SIP of Rs 500 in gold every month from the 31st", "Start a SIP of Rs 500 in gold every month from the 31st"], "intent": "sip_intent"},
+  {"id": 6, "name": "repeat purchase request", "messages": ["Buy gold worth 333.33 rupees", "Buy gold worth 333.33 rupees"], "intent": "buy_intent"}
+]
