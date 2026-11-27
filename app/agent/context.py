@@ -65,16 +65,17 @@ _AMEND = re.compile(
 
 
 def read_last_proposal(conn, user_id: str, conversation_id: str, now: datetime) -> dict | None:
-    """The newest turn's pending purchase or SIP proposal, so "make it 2500" has a target."""
-    row = conn.execute(
+    """The newest recent pending purchase or SIP proposal, so "make it 2500" has a target."""
+    rows = conn.execute(
         """SELECT response_json FROM turns
            WHERE owner_user_id=? AND conversation_id=? AND created_at>=?
-           ORDER BY created_at DESC,rowid DESC LIMIT 1""",
+           ORDER BY created_at DESC,rowid DESC LIMIT 5""",
         (user_id, conversation_id, utc_now_iso(now - timedelta(minutes=10))),
-    ).fetchone()
-    proposal = json.loads(row["response_json"]).get("proposal") if row else None
-    if isinstance(proposal, dict) and proposal.get("status") == "pending":
-        return {"kind": proposal.get("kind"), "frequency": proposal.get("frequency")}
+    ).fetchall()
+    for row in rows:
+        proposal = json.loads(row["response_json"]).get("proposal")
+        if isinstance(proposal, dict) and proposal.get("status") == "pending":
+            return {"kind": proposal.get("kind"), "frequency": proposal.get("frequency")}
     return None
 
 

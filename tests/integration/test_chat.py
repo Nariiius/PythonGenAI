@@ -513,3 +513,15 @@ def test_follow_ups_continue_the_last_answer_without_a_model(client, buyer_a):
     again = say("ok go ahead with 2500")
     assert again["proposal"]["breakdown"]["total_inr"] == "2500.00"
     assert again["proposal"]["proposal_id"] != quote["proposal"]["proposal_id"]
+
+
+def test_amendment_survives_a_remark_between_the_proposal_and_the_change(client, buyer_a):
+    def say(message):
+        headers = {**buyer_a, "Idempotency-Key": __import__("uuid").uuid4().hex}
+        return client.post("/chat", headers=headers, json={"message": message}).json()
+
+    say("buy gold worth 1500 rupees")
+    say("hmm no wait")
+    say("thanks")
+    changed = say("ok go ahead with 2500")
+    assert changed["proposal"]["breakdown"]["total_inr"] == "2500.00"
