@@ -451,7 +451,7 @@ def test_only_an_affirmative_cancel_request_is_a_cancel_intent(client, buyer_a, 
 
 def test_small_talk_and_follow_ups_get_useful_replies_without_a_model(client, buyer_a, db):
     def say(message):
-        headers = {**buyer_a, "Idempotency-Key": f"talk-{message}"}
+        headers = {**buyer_a, "Idempotency-Key": __import__("uuid").uuid4().hex}
         return client.post("/chat", headers=headers, json={"message": message}).json()
 
     hello = say("hi")
