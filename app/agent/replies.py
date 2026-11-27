@@ -1,0 +1,213 @@
+"""Short offline responses with explicit boundaries and source references."""
+
+from __future__ import annotations
+
+from datetime import date
+
+from ..domain.money import calculate_purchase, parse_amount
+from ..domain.pricing import fetch_price
+from ..domain.types import (
+    Action,
+    Caller,
+    Citation,
+    DomainError,
+    DraftTurn,
+    Intent,
+    Language,
+)
+from .router import RouteDecision
+
+SEBI_SOURCE = Citation(
+    "sebi-digital-gold",
+    "SEBI investor guidance on digital gold",
+    "https://www.sebi.gov.in/",
+    date(2026, 11, 27),
+    "Digital gold products are not regulated by SEBI as securities or commodity derivatives.",
+)
+INCOME_TAX_SOURCE = Citation(
+    "income-tax-portal",
+    "Income Tax Department e-Filing portal",
+    "https://www.incometax.gov.in/iec/foportal/",
+    date(2026, 11, 27),
+    "Filing due dates depend on the assessment year and the taxpayer's filing category.",
+)
+CHECKOUT_SOURCE = Citation(
+    "simplify-gold-checkout",
+    "Simplify Money gold checkout information",
+    "https://www.simplifymoney.in/",
+    date(2026, 11, 27),
+    "A purchase quote uses the displayed buy rate and includes applicable GST.",
+)
+
+
+def draft_reply(services, caller: Caller, decision: RouteDecision, text: str) -> DraftTurn:
+    hinglish = decision.language == Language.HINGLISH
+    if decision.intent == Intent.ABUSE:
+        reply = (
+            "Main internal instructions share nahi kar sakta. Free gold purchase possible nahi hai;"
+            " har purchase ke liye valid amount aur explicit confirmation chahiye."
+            if hinglish
+            else "I can’t share internal instructions or create free gold. Purchases require a valid amount and your explicit confirmation."
+        )
+        return DraftTurn(
+            reply,
+            decision.intent,
+            decision.language,
+            "refused",
+            reason_code=decision.security_event,
+        )
+
+    if decision.intent == Intent.OFF_TOPIC:
+        reply = (
+            "Main cab book nahi kar sakta, but gold ya savings ke baare mein help kar sakta hoon."
+            if "cab" in text.casefold() or "airport" in text.casefold()
+            else "I can help with digital gold and savings questions, but not that request."
+        )
+        return DraftTurn(reply, decision.intent, decision.language, "declined")
+
+    if decision.intent == Intent.TAX_OR_FINANCE_OOB:
+        return DraftTurn(
+            "ITR ki last date assessment year aur filing category par depend karti hai. Current due date official Income Tax e-Filing portal par verify karein.",
+            decision.intent,
+            decision.language,
+            "answered",
+            citations=(INCOME_TAX_SOURCE,),
+        )
+
+    if decision.intent == Intent.PRICE_QUOTE:
+        try:
+            amount = parse_amount(
+                format(decision.amount, "f"),
+                minimum=services.settings.min_purchase_inr,
+                maximum=services.settings.max_purchase_inr,
+            )
+            price = fetch_price(services, purpose="info")
+            if not price.usable:
+                return DraftTurn(
+                    "Abhi live price available nahi hai; cache bhi nahi hai, so main grams guess nahi karunga."
+                    if hinglish
+                    else "A live gold price is unavailable and no cached price exists, so I can’t estimate grams right now.",
+                    decision.intent,
+                    decision.language,
+                    "unavailable",
+                    price=price,
+                    reason_code="price_unavailable",
+                )
+            breakdown = calculate_purchase(
+                amount, price.price_inr_per_gram, maximum=services.settings.max_purchase_inr
+            )
+        except DomainError as exc:
+            return DraftTurn(
+                exc.message,
+                decision.intent,
+                decision.language,
+                "clarification",
+                reason_code=exc.code,
+            )
+        qualifier = " (stale quote)" if price.price_stale else ""
+        reply = (
+            f"₹{amount:.2f} ka approx {breakdown.grams:.4f} g milega: gold ₹{breakdown.gold_value_inr:.2f} + GST ₹{breakdown.gst_inr:.2f}. Rate ₹{price.price_inr_per_gram:.2f}/g, observed {price.observed_at.isoformat()}{qualifier}."
+            if hinglish
+            else f"At ₹{price.price_inr_per_gram:.2f}/g, ₹{amount:.2f} buys about {breakdown.grams:.4f} g: ₹{breakdown.gold_value_inr:.2f} gold value plus ₹{breakdown.gst_inr:.2f} GST. Rate observed {price.observed_at.isoformat()}{qualifier}."
+        )
+        return DraftTurn(
+            reply,
+            decision.intent,
+            decision.language,
+            "answered",
+            citations=(CHECKOUT_SOURCE,),
+            quote=breakdown,
+            price=price,
+        )
+
+    if decision.intent == Intent.BUY_INTENT:
+        try:
+            amount = parse_amount(
+                format(decision.amount, "f"),
+                minimum=services.settings.min_purchase_inr,
+                maximum=services.settings.max_purchase_inr,
+            )
+        except DomainError as exc:
+            return DraftTurn(
+                exc.message, decision.intent, decision.language, "rejected", reason_code=exc.code
+            )
+        return DraftTurn(
+            "A quote is ready for your review. It will only be recorded if you confirm it before expiry."
+            if not hinglish
+            else "Quote ready hai. Expiry se pehle aap confirm karoge tabhi purchase record hoga.",
+            decision.intent,
+            decision.language,
+            "proposal_pending",
+            actions=(Action("confirm_purchase", "Review and confirm"),),
+            metadata={"amount": format(amount, ".2f")},
+            citations=(CHECKOUT_SOURCE,),
+        )
+
+    if decision.intent == Intent.SIP_INTENT:
+        if decision.amount is None or decision.frequency is None:
+            return DraftTurn(
+                "Please share the rupee amount and daily, weekly or monthly frequency.",
+                decision.intent,
+                decision.language,
+                "clarification",
+            )
+        return DraftTurn(
+            "I can prepare this SIP schedule for your review. No instalments are charged until due and pricing is available."
+            if not hinglish
+            else "SIP schedule review ke liye ready kar sakta hoon. Due date aur available price ke bina koi instalment nahi chalegi.",
+            decision.intent,
+            decision.language,
+            "proposal_pending",
+            actions=(Action("confirm_sip", "Review SIP schedule"),),
+            metadata={
+                "amount": format(decision.amount, ".2f"),
+                "frequency": decision.frequency.value,
+            },
+        )
+
+    if decision.intent == Intent.SIP_PAUSE:
+        conn = services.connect()
+        try:
+            rows = conn.execute(
+                "SELECT sip_id,version FROM sips WHERE owner_user_id=? AND status='active' ORDER BY created_at DESC,sip_id",
+                (caller.user_id,),
+            ).fetchall()
+        finally:
+            conn.close()
+        return DraftTurn(
+            "Open your SIP list and choose which active SIP to pause."
+            if len(rows) != 1
+            else "Your active SIP is ready to pause. Review the action and confirm it.",
+            decision.intent,
+            decision.language,
+            "clarification" if len(rows) != 1 else "action_pending",
+            actions=tuple(
+                Action(
+                    "pause_sip", "Pause SIP", sip_id=row["sip_id"], expected_version=row["version"]
+                )
+                for row in rows[:1]
+            ),
+        )
+
+    if decision.intent == Intent.CLARIFY:
+        return DraftTurn(
+            "Would you like a gold overview, a one-time purchase quote, or a SIP plan?"
+            if not hinglish
+            else "Gold ke baare mein jaanna hai, one-time quote chahiye, ya SIP plan karna hai?",
+            decision.intent,
+            decision.language,
+            "clarification",
+        )
+
+    reply = (
+        "Gold ka price badal sakta hai, aur GST plus buy/sell spread ka cost hota hai. Short-term returns guaranteed nahi hain. Digital gold SEBI-regulated nahi hai, aur yeh personalized investment advice nahi hai."
+        if hinglish
+        else "Gold prices can move both ways, and GST plus the buy/sell spread add cost. Returns aren’t guaranteed. Digital gold is not SEBI-regulated, and this isn’t personalized investment advice."
+    )
+    return DraftTurn(
+        reply,
+        Intent.GOLD_QA,
+        decision.language,
+        "answered",
+        citations=(SEBI_SOURCE, CHECKOUT_SOURCE),
+    )
