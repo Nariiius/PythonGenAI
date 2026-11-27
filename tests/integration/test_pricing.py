@@ -137,3 +137,48 @@ def test_fallback_lock_keeps_cache_label_after_recovery():
     assert locked.price_source == "cache_within_lock"
     locked_during_outage = check_locked_price(terms, clock.now(), provider_is_available=False)
     assert locked_during_outage.price_source == "cache_within_lock"
+
+
+@pytest.mark.parametrize("kind", ["purchase", "sip"])
+def test_financial_write_checks_freshness_after_lock(client, buyer_a, services, monkeypatch, kind):
+    from contextlib import contextmanager
+    from datetime import date
+
+    from app.domain import purchases, sips
+
+    services.clock = _clock()
+    services.settings.price_ttl_seconds = 5
+    body = {"total_inr": "500"}
+    if kind == "sip":
+        body["frequency"] = "daily"
+    resource = "/sips" if kind == "sip" else "/purchases"
+    draft = client.post(resource + "/preview", headers=buyer_a, json=body).json()
+    confirmation = {"proposal_id": draft["proposal_id"]}
+    if kind == "sip":
+        sip = client.post(resource, headers=buyer_a, json=confirmation).json()
+    else:
+        other = client.post(resource + "/preview", headers=buyer_a, json={"total_inr": "200"})
+        approved = {"proposal_id": other.json()["proposal_id"]}
+        assert client.post(resource, headers=buyer_a, json=approved).status_code == 201
+
+    @contextmanager
+    def delayed_lock(connect):
+        with write_tx(connect) as conn:
+            services.clock.advance(seconds=5)
+            yield conn
+
+    monkeypatch.setattr(sips if kind == "sip" else purchases, "write_tx", delayed_lock)
+    if kind == "sip":
+        slot = date.fromisoformat(sip["next_run_date"])
+        with pytest.raises(PriceUnavailable):
+            sips.execute_slot(services, sip["sip_id"], slot)
+        current = client.get(f"/sips/{sip['sip_id']}", headers=buyer_a).json()
+        assert current["next_run_date"] == sip["next_run_date"]
+        assert current["updated_at"] == sip["updated_at"]
+    else:
+        blocked = client.post(resource, headers=buyer_a, json=confirmation)
+        assert blocked.status_code == 409
+        assert blocked.json()["error"]["code"] == "quote_expired"
+        assert client.post(resource, headers=buyer_a, json=approved).status_code == 200
+    with services.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == (kind == "purchase")

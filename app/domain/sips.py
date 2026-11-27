@@ -421,7 +421,6 @@ def execute_slot(
             "skipped", sip_id=sip_id, scheduled_date=scheduled_date, reason_code="slot_not_due"
         )
     snapshot = fetch_price(services, purpose="transaction", request_id=stamp_id)
-    now = services.clock.now()
     total = Decimal(row["total_inr"])
     breakdown = calculate_purchase(
         total, snapshot.price_inr_per_gram, maximum=services.settings.max_purchase_inr
@@ -443,6 +442,7 @@ def execute_slot(
                 "skipped", sip_id=sip_id, scheduled_date=scheduled_date, reason_code="slot_changed"
             )
         require_writes_allowed(conn)
+        now = services.clock.now()
         if (
             snapshot.observed_at is None
             or now < snapshot.observed_at

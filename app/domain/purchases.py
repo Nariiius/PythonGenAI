@@ -261,10 +261,9 @@ def confirm_purchase(
     with suppress(DomainError):
         probe = fetch_price(services, purpose="info", request_id=request_id)
         provider_is_available = probe.price_source == "configured"
-    now = services.clock.now()
-
     try:
         with write_tx(services.connect) as conn:
+            now = services.clock.now()
             stored = find_replay(conn, intent, now)
             if stored is not None:
                 services.logger.emit(
