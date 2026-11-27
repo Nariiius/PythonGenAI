@@ -176,17 +176,29 @@ def preview_sip(
     return payload, False
 
 
+def _approval_snapshot(payload: dict) -> dict:
+    # SIP creation always starts at version 1. These fields never change on the
+    # plan, so they also recover the original response for older replay records.
+    return {
+        **payload,
+        "status": "active",
+        "version": 1,
+        "next_run_date": payload["start_date"],
+        "updated_at": payload["created_at"],
+    }
+
+
 def confirm_sip(
     services, caller: Caller, proposal_id: str, intent: ReplayIntent, *, request_id: str
 ) -> tuple[dict, bool]:
     stored = _replay(services, intent, request_id, "sip.confirm")
     if stored:
-        return apply_replay(stored.payload), True
-    now = services.clock.now()
+        return apply_replay(_approval_snapshot(stored.payload)), True
     with write_tx(services.connect) as conn:
+        now = services.clock.now()
         stored = find_replay(conn, intent, now)
         if stored:
-            return apply_replay(stored.payload), True
+            return apply_replay(_approval_snapshot(stored.payload)), True
         row = conn.execute(
             "SELECT * FROM proposals WHERE proposal_id=? AND owner_user_id=?",
             (proposal_id, caller.user_id),
@@ -209,7 +221,7 @@ def confirm_sip(
             ).fetchone()
             if existing is None:
                 raise DomainError("not_found", "SIP not found.", status=404)
-            payload = sip_view_dict(_view(existing))
+            payload = _approval_snapshot(sip_view_dict(_view(existing)))
             save_result(conn, intent, payload, now, http_status=201)
             return apply_replay(payload), True
         if parse_utc(row["expires_at"]) <= now:

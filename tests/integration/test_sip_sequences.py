@@ -49,3 +49,24 @@ def test_repeated_sip_confirmation_returns_the_same_sip(client, buyer_a, service
         assert conn.execute("SELECT COUNT(*) FROM sips").fetchone()[0] == 1
     finally:
         conn.close()
+
+
+def test_sip_approval_replays_original_state_across_keys(client, buyer_a, services):
+    services.clock = FixedClock(datetime(2027, 1, 30, 12, 0, tzinfo=UTC))
+    proposal = _preview(client, buyer_a, frequency="daily")
+    body = {"proposal_id": proposal.json()["proposal_id"]}
+    original = {**buyer_a, "Idempotency-Key": "original-sip-approval"}
+    first = client.post("/sips", headers=original, json=body)
+    assert first.status_code == 201
+    expected = first.json()
+    sip_path = f"/sips/{expected['sip_id']}"
+    services.clock.advance(seconds=30)
+    paused = client.post(sip_path + "/pause", headers=buyer_a, json={"expected_version": 1})
+    assert paused.status_code == 200
+    for headers in [buyer_a, original, {**buyer_a, "Idempotency-Key": "another-sip-approval"}]:
+        retry = client.post("/sips", headers=headers, json=body)
+        assert retry.status_code == 200
+        assert retry.json() == {**expected, "idempotent_replay": True}
+    current = client.get(sip_path, headers=buyer_a).json()
+    assert current["version"] == 2
+    assert current["status"] == "paused"
