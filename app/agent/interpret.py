@@ -53,7 +53,7 @@ def interpret_message(
         budget = take_budget(
             services,
             caller,
-            bucket="gemini_chat",
+            bucket="gemini_interpret",
             now=now,
             caller_limit=services.settings.gemini_rate_per_minute,
             global_limit=services.settings.gemini_global_per_minute,

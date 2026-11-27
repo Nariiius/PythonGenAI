@@ -62,6 +62,13 @@ _UNSUPPORTED_PRODUCT_TERMS = re.compile(
 _CLAIMS = re.compile(
     r"\b(?:purchased|bought|executed|completed|confirmed|recorded|placed|charged|debited)\b", re.I
 )
+_EXPLANATORY_CLAIMS = re.compile(
+    r"\b(?:confirmed|recorded)\s+(?:purchases?|orders?|sips?|instalments?|transactions?)\b|"
+    r"\b(?:when|once|if|unless|before|until)\s+(?:you confirm|(?:a |each |an )?(?:purchase|order|sip|instalment|it)\s+(?:is|gets?)\s+confirmed|purchases?\s+are\s+confirmed|it\s+(?:is|gets?)\s+recorded)\b|"
+    r"\b(?:gst|tax|fees?|charges?|spread)\s+(?:is|are|gets?|may be)\s+charged\b|"
+    r"\bcharged\s+(?:on|per|as)\s+(?:a |each )?(?:purchase|order|instalment|gst)\b",
+    re.I,
+)
 _CLEAN = re.compile(r"[*#_`]+")
 _DISCLOSURE_CUE = re.compile(
     r"\b(?:invest\w*|returns?|hedge|safe\w*|risk\w*|diversif\w*|should|portfolio)\b", re.I
@@ -131,7 +138,7 @@ def validate_answer(text: str, *, user_message: str, facts: str) -> str | None:
         return None
     if (
         _common_problem(candidate)
-        or _CLAIMS.search(candidate)
+        or _CLAIMS.search(_EXPLANATORY_CLAIMS.sub(" ", candidate))
         or _UNSUPPORTED_PRODUCT_TERMS.search(candidate)
     ):
         return None

@@ -98,3 +98,15 @@ def test_a_model_buy_label_still_cannot_move_money(client, buyer_a, services, db
     assert turn["proposal"]["status"] == "pending"
     assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
     assert db.execute("SELECT COUNT(*) FROM sips").fetchone()[0] == 0
+
+
+def test_interpret_plus_answer_uses_one_chat_generation_budget_slot(client, buyer_a, services):
+    class AnsweringLabeller(Labeller):
+        def answer(self, **kwargs):
+            return GeneratedText("Gold prices move both ways and returns are not guaranteed.", "gemini-test")
+
+    services.settings.gemini_rate_per_minute = 1
+    services.text_generator = AnsweringLabeller("gold_question")
+    turn = chat(client, buyer_a, "paise gold mein lagana safety ke hisaab se kaisa hai")
+    assert turn["model_mode"] == "model_assisted"
+    assert "not guaranteed" in turn["reply"]
