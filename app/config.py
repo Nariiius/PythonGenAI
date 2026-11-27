@@ -12,7 +12,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Profile = Literal["demo", "verify", "test"]
@@ -49,8 +49,9 @@ class Settings(BaseSettings):
     live_rate_per_minute: int = Field(default=10, ge=1)
     live_global_per_hour: int = Field(default=60, ge=1)
 
-    gemini_model: str = "gemini-3.5-flash-lite"
-    gemini_prompt_version: str = "classify.v1"
+    gemini_api_key: SecretStr | None = Field(default=None, repr=False)
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_prompt_version: str = "chat-rewrite.v1"
     gemini_timeout_seconds: float = Field(default=4.0, gt=0, le=10)
     gemini_max_output_tokens: int = Field(default=256, ge=16, le=1024)
 
