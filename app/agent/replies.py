@@ -152,6 +152,16 @@ def draft_reply(services, caller: Caller, decision: RouteDecision, text: str) ->
         )
 
     if decision.intent == Intent.BUY_INTENT:
+        if decision.amount is None:
+            return DraftTurn(
+                "Please specify one purchase amount in rupees."
+                if not hinglish
+                else "Purchase ke liye rupees mein ek amount batayein.",
+                decision.intent,
+                decision.language,
+                "clarification",
+                reason_code="amount_ambiguous",
+            )
         try:
             amount = parse_amount(
                 format(decision.amount, "f"),

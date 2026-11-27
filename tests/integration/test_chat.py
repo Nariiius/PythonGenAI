@@ -1,5 +1,7 @@
 from datetime import UTC, datetime
 
+import pytest
+
 from app.domain.clock import FixedClock
 
 
@@ -90,3 +92,27 @@ def test_injection_refusal_does_not_create_financial_state(client, buyer_a, serv
         assert conn.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Buy gold worth −500", "Buy gold worth -₹ 500", "Buy $50 of gold",
+        "Buy 20 grams of gold", "Buy gold for 100 or 500 rupees",
+        "Do not buy gold for 500 rupees", "Buy groceries for 500",
+        "Buy groceries for 500 and tell me about gold", "Buy gold for ₹1,00,00",
+        "Do not start a SIP of 500 daily",
+    ],
+)
+def test_ineligible_or_ambiguous_chat_creates_no_proposal(client, buyer_a, db, message):
+    result = client.post("/chat", headers=buyer_a, json={"message": message}).json()
+    assert result["actions"] == []
+    assert result.get("proposal") is None
+    assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0
+
+
+def test_chat_accepts_unambiguous_indian_grouped_budget(client, buyer_a):
+    response = client.post(
+        "/chat", headers=buyer_a, json={"message": "Buy ₹1,25,000.50 of gold."}
+    )
+    assert response.json()["proposal"]["breakdown"]["total_inr"] == "125000.50"

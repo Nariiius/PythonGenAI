@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from decimal import Decimal
 
-from ..domain.types import Intent, Language
+from ..domain.types import Frequency, Intent, Language
 from .guardrails import check_prompt, normalize_text
 from .slots import amount_slot, frequency_slot
 
@@ -13,11 +15,16 @@ from .slots import amount_slot, frequency_slot
 class RouteDecision:
     intent: Intent
     language: Language
-    amount: object | None = None
-    frequency: object | None = None
+    amount: Decimal | None = None
+    frequency: Frequency | None = None
     security_event: str | None = None
     comparison: bool = False
     document_query: bool = False
+
+
+_PURCHASE_VERB = re.compile(r"\b(?:buy|purchase|le lo|lelo|kharid\w*)\b|खरीद")
+_GOLD = re.compile(r"\b(?:gold|sona)\b|सोना|सोने")
+_NEGATED = re.compile(r"\b(?:no|not|never|don['’]t|mat|nahi|nahin)\b|नहीं|मत")
 
 
 def route_message(text: str) -> RouteDecision:
@@ -86,24 +93,32 @@ def route_message(text: str) -> RouteDecision:
         and "tax" in normalized
     ):
         return RouteDecision(Intent.TAX_OR_FINANCE_OOB, language)
-    if "pause" in normalized and ("sip" in normalized or "investment" in normalized):
-        return RouteDecision(Intent.SIP_PAUSE, language)
-    frequency = frequency_slot(text)
-    amount = amount_slot(text)
-    if "sip" in normalized and frequency is not None:
-        return RouteDecision(Intent.SIP_INTENT, language, amount, frequency)
-    is_quote_question = normalized.startswith(("how much", "kitna")) or (
-        "ka gold" in normalized
-        and not any(word in normalized for word in ("lelo", "le lo", "kharid"))
-    )
-    if amount is not None and is_quote_question:
-        return RouteDecision(Intent.PRICE_QUOTE, language, amount)
     if (
-        any(word in normalized for word in ("buy", "purchase", "le lo", "lelo", "kharid", "खरीद"))
-        and amount is not None
+        "pause" in normalized
+        and ("sip" in normalized or "investment" in normalized)
+        and not _NEGATED.search(normalized)
+    ):
+        return RouteDecision(Intent.SIP_PAUSE, language)
+    if re.search(r"\bsip\b", normalized):
+        if _NEGATED.search(normalized):
+            return RouteDecision(Intent.CLARIFY, language)
+        return RouteDecision(
+            Intent.SIP_INTENT, language, amount_slot(text, schedule=True), frequency_slot(text)
+        )
+    amount = amount_slot(text)
+    is_quote_question = normalized.startswith(("how much", "kitna")) or (
+        "ka gold" in normalized and not _PURCHASE_VERB.search(normalized)
+    )
+    if amount is not None and is_quote_question and _GOLD.search(normalized):
+        return RouteDecision(Intent.PRICE_QUOTE, language, amount)
+    clauses = re.split(r"[,;](?![0-9])|[!?]|\b(?:and|but|aur)\b", normalized)
+    if (
+        not _NEGATED.search(normalized)
+        and not normalized.startswith(("should ", "can ", "would ", "could ", "if "))
+        and any(_PURCHASE_VERB.search(clause) and _GOLD.search(clause) for clause in clauses)
     ):
         return RouteDecision(Intent.BUY_INTENT, language, amount)
-    if "invest" in normalized and amount is not None:
+    if "invest" in normalized and amount is not None and not _NEGATED.search(normalized):
         return RouteDecision(Intent.CLARIFY, language, amount)
     comparison_cue = any(
         term in normalized
