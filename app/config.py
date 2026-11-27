@@ -57,8 +57,10 @@ class Settings(BaseSettings):
     # Tried in order when the primary model is busy or fails. Comma separated.
     gemini_fallback_models: str = "gemini-3.5-flash-lite,gemini-3.5-flash"
     gemini_prompt_version: str = "chat-answer.v2"
-    gemini_timeout_seconds: float = Field(default=4.0, gt=0, le=10)
-    gemini_total_budget_seconds: float = Field(default=9.0, gt=0, le=30)
+    # The Gemini API rejects client deadlines under 10 seconds.
+    gemini_timeout_seconds: float = Field(default=10.0, ge=10, le=30)
+    gemini_attempt_seconds: float = Field(default=5.0, gt=0, le=30)
+    gemini_total_budget_seconds: float = Field(default=12.0, gt=0, le=60)
     gemini_max_output_tokens: int = Field(default=400, ge=16, le=1024)
     gemini_rate_per_minute: int = Field(default=10, ge=1)
     gemini_global_per_minute: int = Field(default=60, ge=1)

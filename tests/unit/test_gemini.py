@@ -196,3 +196,33 @@ def test_a_slow_failure_uses_up_the_budget_so_later_models_are_skipped():
     with pytest.raises(GeminiGenerationError):
         generator.answer(message="hi", language="en", facts=[], previous_reply=None)
     assert [call["model"] for call in models.calls] == ["primary"]
+
+
+def test_default_deadline_meets_the_apis_ten_second_minimum():
+    settings = Settings()
+    assert settings.gemini_timeout_seconds >= 10
+    with pytest.raises(ValueError):
+        Settings(gemini_timeout_seconds=4)
+
+
+def test_a_hanging_model_is_abandoned_after_the_attempt_deadline():
+    import time
+
+    class Hanging:
+        def __init__(self):
+            self.calls = []
+
+        def generate_content(self, **kwargs):
+            self.calls.append(kwargs["model"])
+            if kwargs["model"] == "primary":
+                time.sleep(0.5)
+            return reply("Backup answered.")
+
+    models = Hanging()
+    generator = make_generator(models, attempt_seconds=0.05, total_budget_seconds=5)
+    started = time.monotonic()
+    result = generator.answer(message="hi", language="en", facts=[], previous_reply=None)
+    assert result.text == "Backup answered."
+    assert time.monotonic() - started < 0.4
+    assert models.calls == ["primary", "backup"]
+    generator.close()

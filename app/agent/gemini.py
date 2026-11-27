@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
@@ -50,12 +51,15 @@ class GeminiFlashTextGenerator:
         timeout_seconds: float,
         max_output_tokens: int,
         fallback_models: tuple[str, ...] = (),
-        total_budget_seconds: float = 9.0,
+        total_budget_seconds: float = 12.0,
+        attempt_seconds: float = 5.0,
         client: Any = None,
     ) -> None:
         self.models = (model, *[name for name in fallback_models if name and name != model])
         self.max_output_tokens = max_output_tokens
         self.total_budget_seconds = total_budget_seconds
+        self.attempt_seconds = attempt_seconds
+        self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="gemini")
         if client is None:
             from google import genai
             from google.genai import types
@@ -70,6 +74,7 @@ class GeminiFlashTextGenerator:
         self.client = client
 
     def close(self) -> None:
+        self._pool.shutdown(wait=False, cancel_futures=True)
         close = getattr(self.client, "close", None)
         if close is not None:
             close()
@@ -80,17 +85,18 @@ class GeminiFlashTextGenerator:
         for name in self.models:
             if time.monotonic() >= deadline:
                 break
+            config = {
+                "system_instruction": instruction,
+                "temperature": temperature,
+                "max_output_tokens": self.max_output_tokens,
+                "thinking_config": {"thinking_level": "MINIMAL"},
+            }
+            # The API rejects client deadlines under 10s, so a slow model is abandoned here.
+            future = self._pool.submit(
+                self.client.models.generate_content, model=name, contents=contents, config=config
+            )
             try:
-                response = self.client.models.generate_content(
-                    model=name,
-                    contents=contents,
-                    config={
-                        "system_instruction": instruction,
-                        "temperature": temperature,
-                        "max_output_tokens": self.max_output_tokens,
-                        "thinking_config": {"thinking_level": "MINIMAL"},
-                    },
-                )
+                response = future.result(timeout=self.attempt_seconds)
             except Exception:
                 continue
             text = getattr(response, "text", None)

@@ -72,6 +72,7 @@ def build_services(
                 name.strip() for name in settings.gemini_fallback_models.split(",") if name.strip()
             ),
             total_budget_seconds=settings.gemini_total_budget_seconds,
+            attempt_seconds=settings.gemini_attempt_seconds,
         )
     if objects is None:
         if settings.object_store == "s3":
