@@ -10,3 +10,7 @@ def test_dashboard_is_same_origin_and_uses_memory_only_token(client):
     assert script.status_code == 200
     assert "sessionStorage" not in script.text
     assert "textContent" in script.text
+
+    stylesheet = client.get("/static/style.css")
+    assert stylesheet.status_code == 200
+    assert "@media" in stylesheet.text
