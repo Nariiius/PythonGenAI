@@ -187,3 +187,29 @@ def test_deletion_wins_against_chat_that_has_prepared_a_purchase(client, buyer_a
         ).fetchone()[0]
         == 0
     )
+
+
+def test_conversation_create_replay_status_and_erasure(client, buyer_a, services):
+    from datetime import UTC, datetime
+
+    from app.domain.clock import FixedClock
+
+    services.clock = FixedClock(datetime(2027, 1, 1, tzinfo=UTC))
+    keyless = client.post("/conversations", headers=buyer_a)
+    retry = client.post("/conversations", headers=buyer_a)
+    assert keyless.status_code == 201
+    assert retry.status_code == 200
+    assert retry.json() == {**keyless.json(), "idempotent_replay": True}
+
+    headers = {**buyer_a, "Idempotency-Key": "erased-conversation-creation"}
+    created = client.post("/conversations", headers=headers)
+    assert created.status_code == 201
+    identifier = created.json()["conversation_id"]
+    assert identifier != keyless.json()["conversation_id"]
+    replay = client.post("/conversations", headers=headers)
+    assert replay.status_code == 200 and replay.json()["conversation_id"] == identifier
+    assert client.delete(f"/conversations/{identifier}", headers=buyer_a).status_code == 200
+    erased = client.post("/conversations", headers=headers)
+    assert erased.status_code == 410 and erased.json()["error"]["code"] == "replay_erased"
+    services.clock.advance(seconds=61)
+    assert client.post("/conversations", headers=buyer_a).status_code == 201

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import replace
 from datetime import timedelta
 
 from ..domain.clock import utc_now_iso
@@ -15,19 +16,26 @@ from .db import write_tx
 def create_conversation(
     services, caller: Caller, intent: ReplayIntent, *, request_id: str
 ) -> tuple[dict, bool]:
-    now = services.clock.now()
-    conversation_id = str(uuid.uuid4())
-    expiry = now + timedelta(hours=services.settings.conversation_ttl_hours)
-    payload = {
-        "conversation_id": conversation_id,
-        "created_at": utc_now_iso(now),
-        "updated_at": utc_now_iso(now),
-        "expires_at": utc_now_iso(expiry),
-    }
     with write_tx(services.connect) as conn:
+        now = services.clock.now()
         replay = find_replay(conn, intent, now)
         if replay:
+            original_id = replay.payload["conversation_id"]
+            if not conn.execute(
+                "SELECT 1 FROM conversations WHERE conversation_id=? AND owner_user_id=? AND expires_at>?",
+                (original_id, caller.user_id, utc_now_iso(now)),
+            ).fetchone():
+                raise DomainError("replay_erased", "The original chat has expired.", status=410)
             return apply_replay(replay.payload), True
+
+        conversation_id = str(uuid.uuid4())
+        expiry = now + timedelta(hours=services.settings.conversation_ttl_hours)
+        payload = {
+            "conversation_id": conversation_id,
+            "created_at": utc_now_iso(now),
+            "updated_at": utc_now_iso(now),
+            "expires_at": utc_now_iso(expiry),
+        }
         conn.execute(
             """INSERT INTO conversations(
                 conversation_id,owner_user_id,is_default,created_at,updated_at,expires_at
@@ -40,7 +48,15 @@ def create_conversation(
                 payload["expires_at"],
             ),
         )
-        save_result(conn, intent, payload, now, http_status=201, expires_at=expiry)
+        scoped = replace(intent, scope_kind="conversation", scope_id=conversation_id)
+        save_result(
+            conn,
+            scoped,
+            payload,
+            now,
+            http_status=201,
+            expires_at=None if intent.explicit else min(expiry, now + timedelta(seconds=60)),
+        )
         from .audit import record
 
         record(

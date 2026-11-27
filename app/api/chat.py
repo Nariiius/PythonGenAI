@@ -34,12 +34,12 @@ def new_conversation(
         "conversation.create",
         idempotency_key,
         {},
-        f"conversation.create:{request_id}",
+        "conversation.create",
         secret=services.secret,
     )
     payload, replayed = create_conversation(services, caller, intent, request_id=request_id)
     payload["idempotent_replay"] = replayed
-    return JSONResponse(status_code=201, content=payload)
+    return JSONResponse(status_code=200 if replayed else 201, content=payload)
 
 
 @router.get("/conversations")
