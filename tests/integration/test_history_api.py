@@ -75,3 +75,71 @@ def test_deleted_conversation_cannot_be_reused_for_chat(client, buyer_a):
         "/chat", headers=buyer_a, json={"message": "gold", "conversation_id": conversation_id}
     )
     assert response.status_code == 404
+
+
+def test_export_and_delete_all_chat_memory_preserves_other_user(client, buyer_a, buyer_b):
+    first_chat = client.post(
+        "/chat",
+        headers={**buyer_a, "Idempotency-Key": "privacy-chat-a"},
+        json={"message": "gold"},
+    )
+    client.post(
+        "/memory",
+        headers={**buyer_a, "Idempotency-Key": "privacy-memory-a"},
+        json={"key": "reply_language", "value": "hinglish", "consent": True},
+    )
+    preview = client.post(
+        "/purchases/preview",
+        headers={**buyer_a, "Idempotency-Key": "privacy-ledger-preview"},
+        json={"total_inr": "10.00"},
+    ).json()
+    client.post(
+        "/purchases",
+        headers={**buyer_a, "Idempotency-Key": "privacy-ledger-confirm"},
+        json={"proposal_id": preview["proposal_id"]},
+    )
+    client.post(
+        "/chat",
+        headers={**buyer_b, "Idempotency-Key": "privacy-chat-b"},
+        json={"message": "gold"},
+    )
+    client.post(
+        "/memory",
+        headers={**buyer_b, "Idempotency-Key": "privacy-memory-b"},
+        json={"key": "reply_language", "value": "en", "consent": True},
+    )
+
+    exported = client.get("/privacy/export", headers=buyer_a)
+    assert exported.status_code == 200
+    assert "attachment" in exported.headers["content-disposition"]
+    data = exported.json()
+    assert len(data["conversations"]) == 1
+    assert data["conversations"][0]["turns"][0]["message"] == "clarify chars=4"
+    assert data["preferences"][0]["value"] == "hinglish"
+
+    delete_headers = {**buyer_a, "Idempotency-Key": "privacy-delete-all-a"}
+    deleted = client.delete("/privacy/chat-and-memory", headers=delete_headers)
+    replay = client.delete("/privacy/chat-and-memory", headers=delete_headers)
+    assert deleted.json()["deleted"] is True
+    assert deleted.json()["idempotent_replay"] is False
+    assert replay.json()["idempotent_replay"] is True
+    assert client.get("/conversations", headers=buyer_a).json()["items"] == []
+    assert client.get("/memory", headers=buyer_a).json()["items"] == []
+    assert (
+        len(
+            client.get(
+                "/users/11111111-1111-4111-8111-111111111111/ledger", headers=buyer_a
+            ).json()["items"]
+        )
+        == 1
+    )
+    erased_replay = client.post(
+        "/chat",
+        headers={**buyer_a, "Idempotency-Key": "privacy-chat-a"},
+        json={"message": "gold"},
+    )
+    assert erased_replay.status_code == 410
+    assert client.get("/conversations", headers=buyer_b).json()["items"]
+    assert client.get("/memory", headers=buyer_b).json()["items"][0]["value"] == "en"
+
+    assert first_chat.status_code == 200
