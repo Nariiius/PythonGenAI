@@ -69,10 +69,17 @@ def test_generator_rejects_empty_provider_output():
 
 
 def test_gemini_api_key_is_secret_and_model_is_configurable():
-    settings = Settings(gemini_api_key="never-print-this", gemini_model="gemini-test")
+    settings = Settings(
+        gemini_api_key="never-print-this",
+        gemini_model="gemini-test",
+        gemini_rate_per_minute=3,
+        gemini_global_per_minute=20,
+    )
     assert isinstance(settings.gemini_api_key, SecretStr)
     assert "never-print-this" not in repr(settings)
     assert settings.gemini_model == "gemini-test"
+    assert settings.gemini_rate_per_minute == 3
+    assert settings.gemini_global_per_minute == 20
 
 
 def test_service_factory_builds_generator_only_when_key_is_configured(settings, monkeypatch):

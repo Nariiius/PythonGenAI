@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     gemini_prompt_version: str = "chat-rewrite.v1"
     gemini_timeout_seconds: float = Field(default=4.0, gt=0, le=10)
     gemini_max_output_tokens: int = Field(default=256, ge=16, le=1024)
+    gemini_rate_per_minute: int = Field(default=10, ge=1)
+    gemini_global_per_minute: int = Field(default=60, ge=1)
 
     object_store: Literal["local", "s3"] = "local"
     s3_endpoint: str = "http://127.0.0.1:8333"
