@@ -14,6 +14,7 @@ from ..domain.purchases import preview_purchase
 from ..domain.serializers import turn_dict
 from ..domain.sips import preview_sip
 from ..domain.types import Action, Caller, DomainError, DraftTurn, SipRequest, Turn
+from ..infra.budgets import take_budget
 from ..infra.db import write_tx
 from ..services import AppServices
 from .guardrails import normalize_text
@@ -51,6 +52,23 @@ def chat_turn(
             idempotency_key=intent.key_digest,
         )
         return apply_replay(replay.payload), True
+
+    budget = take_budget(
+        services,
+        caller,
+        bucket="chat",
+        now=now,
+        caller_limit=services.settings.chat_rate_per_minute,
+        global_limit=services.settings.chat_global_per_minute,
+        window_seconds=60,
+    )
+    if not budget.allowed:
+        raise DomainError(
+            "rate_limited",
+            "Chat request limit reached. Retry after the current minute window.",
+            status=429,
+            details={"retry_after_seconds": budget.retry_after_seconds},
+        )
 
     with write_tx(services.connect) as conn:
         if conversation_id:
