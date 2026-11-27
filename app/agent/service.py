@@ -198,6 +198,33 @@ def _answer_document_query(
     )
 
 
+def _attach_public_citations(
+    services: AppServices,
+    caller: Caller,
+    decision,
+    draft: DraftTurn,
+    query: str,
+    *,
+    request_id: str,
+) -> DraftTurn:
+    if decision.comparison or draft.intent != Intent.GOLD_QA:
+        return draft
+    try:
+        hits = retrieve(services, caller, query, include_private=False)
+    except Exception:
+        services.logger.emit(
+            "public_source_search_failed",
+            request_id=request_id,
+            user_id=caller.user_id,
+            status="fallback",
+            error_code="public_source_search_unavailable",
+        )
+        return draft
+    if not hits:
+        return draft
+    return replace(draft, citations=tuple(hit.citation() for hit in hits[:2]))
+
+
 def chat_turn(
     services: AppServices,
     caller: Caller,
@@ -290,6 +317,10 @@ def chat_turn(
     if decision.document_query:
         draft, private_document_ids = _answer_document_query(
             services, caller, draft, message, request_id=request_id
+        )
+    else:
+        draft = _attach_public_citations(
+            services, caller, decision, draft, message, request_id=request_id
         )
     draft, model_mode = _generate_conversational_reply(
         services, caller, message, decision, draft, now=now, request_id=request_id

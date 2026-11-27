@@ -7,7 +7,11 @@ class RecordingGenerator:
 
     def generate(self, **kwargs):
         self.calls.append(kwargs)
-        return GeneratedText("Model wording should not run.", "gemini-test")
+        return GeneratedText(
+            "Gold prices can move both ways; GST and the buy/sell spread add cost. "
+            "Digital gold is not SEBI-regulated, and this isn't personalized investment advice.",
+            "gemini-test",
+        )
 
 
 def test_private_document_answer_stays_local_and_deletion_erases_turn_and_replay(
@@ -89,3 +93,29 @@ def test_private_document_query_without_matches_is_local(client, buyer_a, servic
     assert response.json()["citations"] == []
     assert response.json()["model_mode"] == "offline"
     assert generator.calls == []
+
+
+def test_general_gold_chat_cites_only_approved_public_sources(client, buyer_a, services):
+    private_note = "SEBI digital gold products are not regulated; confidential buyer note."
+    uploaded = client.post(
+        "/documents",
+        headers=buyer_a,
+        json={"title": "Private note", "text": private_note, "synthetic": True},
+    )
+    document_id = uploaded.json()["document_id"]
+    generator = RecordingGenerator()
+    services.text_generator = generator
+
+    response = client.post(
+        "/chat",
+        headers=buyer_a,
+        json={"message": "SEBI digital gold products are not regulated?"},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["model_mode"] == "model_assisted"
+    assert result["citations"]
+    assert any(item["source_id"] == "sebi-digital-gold" for item in result["citations"])
+    assert all(item["source_id"] != document_id for item in result["citations"])
+    assert all(private_note not in item["excerpt"] for item in result["citations"])
+    assert private_note not in str(generator.calls)
