@@ -76,7 +76,16 @@ def _words_to_number(words: str) -> int | None:
     return None
 
 
+_KARAT = re.compile(
+    r"(?<!₹)(?<!\brs )(?<!\binr )(?<!\brs\.)"
+    r"\b(?:(?:14|18|22|24)\s*(?:k|kt|karat|carat)|[0-9]{1,3}[\s-]*(?:kt|karat|carat))\b"
+    r"(?!\s*(?:rupees?|rupay[ea]?|rs\.?|inr)\b)"
+)
+
+
 def _expand_scaled_amounts(normalized: str) -> str:
+    cleaned = _KARAT.sub(" ", normalized)
+
     def digits(match: re.Match[str]) -> str:
         scale = _SCALES[match["s"]] if match["s"] else 1000
         return format(Decimal(match["n"]) * scale, "f")
@@ -85,7 +94,7 @@ def _expand_scaled_amounts(normalized: str) -> str:
         number = _words_to_number(match["n"])
         return match[0] if number is None else str(number * _SCALES[match["s"]])
 
-    return _SCALED_WORDS.sub(words, _SCALED_DIGITS.sub(digits, normalized))
+    return _SCALED_WORDS.sub(words, _SCALED_DIGITS.sub(digits, cleaned))
 
 
 def _strip_dates(normalized: str) -> str:
@@ -153,7 +162,9 @@ def anchor_day_slot(text: str) -> int | None:
 
 _RELATIVE_SIP_START = re.compile(r"\b(?:today|tomorrow|yesterday|aaj)\b")
 _DATE_CUE = re.compile(
-    r"\b(?:(?:start(?:ing)?|from|in|on|next) may|start(?:ing)? (?:on|from)|begin(?:ning)?|effective|from|on|next|kal|parso|"
+    r"\b(?:(?:start|begin|effective)\s+(?:in|on|from)\b|"
+    r"(?:in|from|on|next|this)\s+(?:may|week|month|year|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday|kal|parso)\b|"
+    r"starting\b|beginning\b|effective\b|kal\b|parso\b|"
     r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
     r"january|february|march|april|june|july|august|september|october|november|december)\b"
 )

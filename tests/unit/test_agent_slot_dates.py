@@ -43,3 +43,15 @@ def test_invalid_or_ambiguous_start_dates_ask_for_a_clear_date(text):
 def test_anchor_day_still_works_beside_natural_dates():
     text = "SIP of 500 monthly on the 31st starting 5 March 2027"
     assert sip_date_slots(text, TODAY) == (date(2027, 3, 5), 31)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Start a monthly SIP of 500 on gold",
+        "Save 500 monthly from my account",
+        "Start next SIP of 500 weekly",
+    ],
+)
+def test_non_date_prepositions_do_not_make_sip_start_unclear(text):
+    assert sip_date_slots(text, TODAY) == (None, None)

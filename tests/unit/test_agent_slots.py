@@ -18,6 +18,8 @@ from app.agent.slots import amount_slot
         ("2 lakh", Decimal("200000")),
         ("1.5 lakh", Decimal("150000")),
         ("buy gold for 10k", Decimal("10000")),
+        ("buy 24k gold for 500 rupees", Decimal("500")),
+        ("buy gold worth rs 24k", Decimal("24000")),
         ("5 hundred rupees", Decimal("500")),
     ],
 )
@@ -34,6 +36,9 @@ def test_amount_words_and_scale_suffixes_become_exact_decimals(text, expected):
         "ten thousand dollars",
         "do ka gold",
         "ek hazaar aur do hazaar",
+        "buy 24k gold",
+        "22kt sona",
+        "18 carat gold",
     ],
 )
 def test_ambiguous_or_non_rupee_amounts_are_not_guessed(text):
