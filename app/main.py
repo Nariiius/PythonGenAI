@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
+from .api.chat import router as chat_router
 from .api.errors import domain_error_handler, unhandled_error_handler, validation_error_handler
 from .api.gold import router as gold_router
 from .api.middleware import RequestContextMiddleware
@@ -65,5 +66,6 @@ def create_app(
     app.add_exception_handler(Exception, unhandled_error_handler)
     app.include_router(system_router)
     app.include_router(gold_router)
+    app.include_router(chat_router)
     app.include_router(sips_router)
     return app

@@ -34,3 +34,8 @@ class SipConfirmRequest(StrictModel):
 
 class SipTransitionRequest(StrictModel):
     expected_version: int = Field(ge=1)
+
+
+class ChatRequest(StrictModel):
+    message: str = Field(min_length=1, max_length=1000)
+    conversation_id: str | None = Field(default=None, min_length=1, max_length=64)
