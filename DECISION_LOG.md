@@ -13,7 +13,7 @@ Trade-offs from building the Task 2 backend.
    - *Why:* Matches Simplify Money's own worked example (`₹500.00 → ₹485.44 + ₹14.56`), guarantees `gold_value + gst == total_inr` cleanly, and ensures a buyer entering the ₹10.00 minimum pays exactly ₹10.00.
 
 3. **Require an explicit confirmation button after chat quotes (`POST /purchases`, `POST /sips`).**
-   - *Decided:* Chat creates a time-bounded server-side proposal with locked terms; only clicking **Review and confirm** / **Review SIP schedule** (or calling the confirmation endpoint) commits a ledger row.
+   - *Decided:* Chat creates a time-bounded proposal with terms stored on the server. **Review and confirm** records a purchase. **Review SIP schedule** activates a plan, and each due instalment writes its own ledger row. API callers use the same confirmation endpoints as the dashboard.
    - *Rejected:* Auto-executing purchases from chat phrases or treating `"yes"` / `"ok"` text as transaction confirmation.
    - *Why:* A user saying *"1000 ka gold le lo"* or *"ok"* in chat might still be checking the breakup or replying to an earlier topic — and prompt injections try to hijack chat confirmation. Requiring an explicit confirmation step also lets conversational `"yes"`/`"ok"` flow naturally to Gemini when no action is pending.
 
