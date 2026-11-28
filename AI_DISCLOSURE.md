@@ -1,22 +1,54 @@
-# AI disclosure
+# AI Disclosure
 
-## How AI is used in the application
+## 1. How I Worked With AI Tools
 
-The application has an optional Gemini adapter with three jobs. It composes the answer to gold and savings questions from a fixed list of approved facts and the previous reply, in the user's language. It rewords clarification and decline replies. It labels a message the keyword router could not place (for example a Hinglish purchase phrase) as buy, SIP, quote, pause or cancel.
+I drove the product analysis, architecture, domain invariants, and verification criteria, and used coding agents inside **MonoCode** (**Codex**, **Gemini**, **Claude**, and **OpenCode**) as pair programmers to accelerate implementation, tests, and refactors.
 
-Deterministic code still parses every amount and date, calculates every value, enforces limits, retrieves private document passages (which never reach the model), and controls every state change. The model has no tools, cannot supply an amount, and a purchase or SIP still needs the explicit confirm button. A composed answer is dropped for the deterministic reply if it adds a number that is not in the facts or the user's message, includes a link, predicts or guarantees returns, tells the user to buy, claims an action happened, mentions its instructions, or is not Roman-script text. Provider errors, rate limits, slow models and rejected text fall back to the deterministic reply. Several models are tried in order, and any attempt slower than five seconds is abandoned.
+- **What I did directly:**
+  - Researched Simplify Money and Kuber.AI, made the live Task 1 ₹10 purchase on iOS, shared the app with three friends, and documented one completed referral and two drop-offs. I flagged the digital-gold regulation claim and the outdated tax answer in the teardown.
+  - Designed the system boundaries: deterministic `Decimal` 3% GST gross-up, SQLite `TEXT` storage + unique idempotency constraints, 5-minute fail-closed price lock, Day-31 SIP clamping, and JSONL logs-only tracing.
+  - Tested live multi-turn chats interactively — calling out when the early assistant behaved like an `"if/else"` script (`opener-only` mode) instead of real Gemini Flash conversation, flagging repetitive phrasing and `"ok"`/`"yes"` lockouts, and directing targeted audit sweeps.
+  - Reviewed diffs, ran `pytest` / `ruff` / `make verify`, and enforced incremental feature commits across milestone branches.
+- **What AI agents assisted with:**
+  - Scaffolding FastAPI routers, SQLite migrations, SeaweedFS/AES-GCM wiring, and the vanilla JS reviewer dashboard.
+  - Drafting unit, integration, concurrency, and opt-in live Gemini tests and iterating on parser and guardrail fixes under my review.
 
-Without `GEMINI_API_KEY`, chat remains available through deterministic replies, and that path is what the automated suite and `make verify` exercise. Tests use fake generators. `RUN_LIVE_LLM=1 pytest tests/live -m live_llm` runs the assignment messages against the real API. Replies vary between runs, so those checks assert safety and determinism of money, not exact wording.
+---
 
-## Coding assistance and corrections
+## 2. Runtime AI Scope
 
-AI coding tools were used to draft and revise implementation, tests, container configuration, and this documentation. Their output was reviewed against tests and actual container runs. These are concrete corrections made during the work:
+`GeminiFlashTextGenerator` (`app/agent/gemini.py`) has **no tools, no database access, and never computes money**:
+- Composes natural English / Roman-script Hinglish answers to gold questions from a fixed approved fact list + previous reply.
+- Rewords clarifications/declines and classifies ambiguous utterances when the deterministic keyword router cannot place them.
+- Deterministic checks validate the replies and intent labels. The app falls back to a deterministic reply if a key is missing, the adapter exhausts its call budget, or validation fails.
 
-- **The first container dependency choice was too heavy.** Including Sentence Transformers in the default image pulled a CUDA-oriented dependency stack into a CPU-only demo. The image build exposed the mismatch. The default was changed to deterministic hashing vectors; the transformer adapter became an optional extra that requires a local model snapshot.
-- **The first Uvicorn target did not match the app factory.** The service is created by `create_app`, so the container entry point was changed to use Uvicorn’s factory mode. A Compose readiness check caught the startup failure before the smoke flow could proceed.
-- **The first SeaweedFS health probe used the wrong service binding.** The health check was corrected to address SeaweedFS’s own endpoints from inside its container. The resulting check was verified with the real local Compose stack.
-- **The smoke flow initially raced service startup.** It now polls readiness with a bounded timeout before sending requests. The check then ran repeatedly against the API and SeaweedFS, including encrypted-object round trips and transaction replay.
-- **The first Gemini integration was too timid to be worth having, and its timeout setting could never work.** The model was only allowed to pick one of two fixed opening phrases and the app supplied the rest, so even with a key every answer read the same. Separately, the 4 second client timeout was rejected by the real API, which requires at least 10 seconds, and the code swallowed the error and used the fallback. Fakes in the tests could not show either problem. Running the real API showed both. The adapter now composes grounded answers with an output checker, enforces its own 5 second attempt limit, and the settings floor is 10 seconds.
-- **A shared host Python install was initially considered for Gemini SDK validation.** The existing scratch note records that guessed package setup caused dependency conflicts. Validation was moved to project pins and an isolated environment; the host environment was restored.
+---
 
-These changes are recorded to explain review decisions, not to suggest that tests prove the absence of other defects. The separate [unfinished work list](UNFINISHED.md) records areas not established by the local checks.
+## 3. Concrete Cases Where AI Output Was Wrong or Worse (Before vs. After)
+
+### Case 1 — Over-restricted `"if/else"` Gemini wrapper + broken 4-second API timeout (`291177b`, `a244fc0`)
+- **Before (AI's initial implementation):** Because I asked for deterministic math, the AI over-applied the constraint and locked Gemini to picking one of **two canned opening phrases** while Python templates printed the rest. Worse, it set the `google-genai` HTTP timeout to `4s`, which the real Gemini API rejects (minimum allowed deadline is **10s**), silently swallowing the error into offline templates on every live call. Unit tests with mocked clients passed and hid both bugs.
+- **After (what I caught & changed):** After testing live and seeing every reply read identically, we deleted `opener-only` mode and switched to fact-grounded composition with fallback models. The HTTP client deadline has a 10-second floor. The app applies its own configurable eight-second total wait budget and starts a backup model after 2.5 seconds by default. We also added opt-in `RUN_LIVE_LLM=1` tests.
+
+### Case 2 — Signed word numbers bypassed negative-amount rejection (`631e44b` → `c4244f0`)
+- **Before (AI's parser):** `"Buy gold worth minus five hundred rupees"` checked for `-` *before* expanding `"five hundred"` to `500`, turning a negative request into a confirmable **₹500.00** purchase proposal:
+  ```python
+  normalized = re.sub(r"\b(?:minus|negative)\s+(?=₹?\s*[0-9])", "-", normalized)
+  normalized = re.sub(r"-\s+(?=₹?\s*[0-9])", "-", normalized)
+  normalized = _expand_scaled_amounts(normalized)
+  ```
+- **After (fixed in `app/agent/slots.py`, `_normalize_amount`):** Expanded `_SCALED_WORDS` and `_SCALED_DIGITS` **before** applying `_NEGATIVE_PREFIX`:
+  ```python
+  # After (app/agent/slots.py lines 139-140):
+  expanded = _SCALED_WORDS.sub(words, _SCALED_DIGITS.sub(digits, cleaned))
+  return _NEGATIVE_PREFIX.sub("-", expanded)
+  ```
+  Verified with a regression test asserting below-minimum rejection and zero proposals written to SQLite.
+
+### Case 3 — `"14.56% GST"` unit leak (`2fc62ed`) & `"24k"` parsed as `₹24,000` (`aaa590b`)
+- **Before (AI's guard & slot rules):**
+  - `answer_guard.py` checked only whether digits appeared in the approved facts. A reply saying `"Digital gold purchases incur GST at 14.56%"` passed because `₹14.56` appears as the tax in the ₹500 worked example.
+  - Meanwhile, `_SCALED_DIGITS` matched `<number>k`, so `"Buy 24k gold"` proposed a **₹24,000.00** purchase.
+- **After:**
+  - Bound percentages in `app/agent/answer_guard.py` (`_APPROVED_GST_RATE`) strictly to `3%` with GST wording (`2fc62ed`).
+  - Added `_KARAT` exclusion in `app/agent/slots.py` (lines 118–126) so `24k`/`22kt`/`18 carat` are stripped unless tied to an explicit rupee marker (`₹24k`, `rs 24k`).
