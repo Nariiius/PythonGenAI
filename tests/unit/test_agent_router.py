@@ -283,3 +283,33 @@ def test_router_avoids_substrings_hypotheticals_and_routes_sip_management():
     assert route_message("Resume my SIP").intent == Intent.SIP_RESUME
     assert route_message("What if I buy 500 gold?").intent == Intent.GOLD_QA
     assert route_message("Is it smart to buy 500 gold?").intent == Intent.GOLD_QA
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "How many grams for 2000 rupees?",
+        "How many grams will I get for 1000 rs?",
+        "Gold for 800 rupees, how many grams",
+        "What can 1500 rupees buy in gold?",
+        "what will Rs 750 get me in gold",
+        "2000 rupees mein kitne gram sona milega?",
+    ],
+)
+def test_quote_questions_without_a_purchase_verb_route_to_price_quote(message):
+    decision = route_message(message)
+    assert decision.intent == Intent.PRICE_QUOTE
+    assert decision.amount is not None
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("How many grams are in a tola?", Intent.OFF_TOPIC),
+        ("How many grams of gold should I own?", Intent.GOLD_QA),
+        ("What can you do?", Intent.OFF_TOPIC),
+        ("Buy gold worth 1000 rupees", Intent.BUY_INTENT),
+    ],
+)
+def test_quote_cues_need_an_amount_and_do_not_swallow_purchases(message, expected):
+    assert route_message(message).intent == expected

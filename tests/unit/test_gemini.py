@@ -280,3 +280,10 @@ def test_answer_prompt_and_facts_cover_ledger_sell_boundary_and_rate():
     assert "no sell or withdrawal flow" in ANSWER_INSTRUCTION
     assert "never say you cannot help with ledger" in ANSWER_INSTRUCTION
     assert "never invent example amounts" in ANSWER_INSTRUCTION
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_blank_gemini_api_key_is_treated_as_unset(blank, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", blank)
+    assert Settings().gemini_api_key is None
+    assert Settings(gemini_api_key=blank).gemini_api_key is None

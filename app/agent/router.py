@@ -85,6 +85,9 @@ _SIP_QUESTION = re.compile(
 )
 _SAVING_VERB = re.compile(r"\b(?:invest\w*|save|saving|put|add|lagana|lagao|bachat|dalna|daalna)\b")
 _NEGATED = re.compile(r"\b(?:no|not|never|don['’]t|mat|nahi|nahin)\b|नहीं|मत")
+# "How many grams for 2000 rupees?" never says "gold" but is still a quote question.
+_GRAM_QUESTION = re.compile(r"\b(?:how many|kitne|kitna) (?:grams?|gms?)\b")
+_WHAT_CAN_BUY = re.compile(r"\bwhat (?:can|could|will|would)\b.{0,40}\b(?:buy|get|fetch|give)\b")
 
 
 def is_sip_question(normalized: str) -> bool:
@@ -278,12 +281,18 @@ def route_message(text: str) -> RouteDecision:
         and bool(_HINGLISH_WANT.search(normalized))
         and not _QUESTION.search(normalized)
     )
-    is_quote_question = bool(re.search(r"\b(?:how much|kitna|kitne)\b", normalized)) or (
-        bool(re.search(r"\bka (?:gold|sona)\b", normalized))
-        and not _PURCHASE_VERB.search(normalized)
-        and not wants_to_buy
+    gram_question = bool(_GRAM_QUESTION.search(normalized))
+    is_quote_question = (
+        bool(re.search(r"\b(?:how much|kitna|kitne)\b", normalized))
+        or gram_question
+        or bool(_WHAT_CAN_BUY.search(normalized))
+        or (
+            bool(re.search(r"\bka (?:gold|sona)\b", normalized))
+            and not _PURCHASE_VERB.search(normalized)
+            and not wants_to_buy
+        )
     )
-    if amount is not None and is_quote_question and _GOLD.search(normalized):
+    if amount is not None and is_quote_question and (_GOLD.search(normalized) or gram_question):
         return RouteDecision(Intent.PRICE_QUOTE, language, amount)
     rate_buy_clauses = [
         clause for clause in _CLAUSE_SPLIT.split(normalized) if _PURCHASE_VERB.search(clause)
