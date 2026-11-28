@@ -84,6 +84,14 @@ class Settings(BaseSettings):
     schema_version: int = 6
     release_version: str = "0.1.0"
 
+    @field_validator("gemini_api_key", mode="before")
+    @classmethod
+    def _blank_key_means_unset(cls, value: object) -> object:
+        # A bare `GEMINI_API_KEY=` in .env must keep the offline replies, not start Gemini.
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
     @field_validator(
         "demo_gold_price_inr",
         "min_purchase_inr",
