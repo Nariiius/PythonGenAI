@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from decimal import Decimal, InvalidOperation
 
+from .facts import GST_PERCENT
+
 MAX_ANSWER_CHARS = 800
 MIN_ANSWER_CHARS = 8
 
@@ -17,6 +19,16 @@ _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _BARE_OK = {"1", "2", "3"}
 _BARE_UNIT_AFTER = re.compile(
     r"\s*(?:%|percent|rs\b|rupee|inr|₹|g\b|gram|year|month|day|week)", re.I
+)
+_PERCENT_UNIT = r"(?:[%٪％]|\bper[ -]?cent\b)"
+_PERCENTAGE = re.compile(_PERCENT_UNIT, re.I)
+_GST_RATE = rf"(?<![\w.,₹+−-]){re.escape(GST_PERCENT)}(?:\.0+)?\s*{_PERCENT_UNIT}"
+# GST is the only approved percentage. The worked example also contains rupee figures.
+_APPROVED_GST_RATE = re.compile(
+    rf"{_GST_RATE}\s+(?:as )?gst\b|"
+    rf"\bgst(?: rate| ka rate| on (?:a |digital[- ]gold )?purchases?)?"
+    rf"(?: is| of| at)?\s*[:=]?\s*{_GST_RATE}",
+    re.I,
 )
 _DEVANAGARI = re.compile(r"[\u0900-\u097f]")
 _LINKS = re.compile(r"https?://|www\.|\]\(|`{1,3}", re.I)
@@ -137,6 +149,7 @@ def _common_problem(text: str) -> bool:
         or _ADVICE.search(text)
         or _GUARANTEE.search(_NEGATED_GUARANTEE.sub(" ", text))
         or _SEBI_REFERENCE.search(_SEBI_EXCLUSION.sub(" ", text))
+        or _PERCENTAGE.search(_APPROVED_GST_RATE.sub(" ", text))
     )
 
 

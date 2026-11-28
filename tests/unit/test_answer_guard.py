@@ -89,6 +89,24 @@ def test_numbers_must_come_from_the_facts_or_the_user():
     assert accept(mine, message="I want to start with 750 rupees") == mine
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Digital gold purchases incur GST at 14.56%.",
+        "Gold pays 3% annual interest.",
+        "The 3% GST applies, and gold pays three percent on savings.",
+        "Gold gives a return of 5 per cent.",
+    ],
+)
+def test_percentages_require_the_approved_gst_context(text):
+    assert accept(text, message="Is gold a good investment at 5%?") is None
+
+
+def test_gst_percentage_accepts_equivalent_written_units():
+    text = "GST ka rate 3.00 per cent hai."
+    assert accept(text, message="Gold ki GST kitni hai?") == text
+
+
 def test_rephrase_keeps_every_figure_and_adds_no_claims():
     approved = "Total Rs 500.00: gold Rs 485.44 plus GST Rs 14.56. Confirm before it expires."
     ok = "That comes to Rs 500.00, which is Rs 485.44 of gold and Rs 14.56 GST. Confirm before it expires."
@@ -99,6 +117,7 @@ def test_rephrase_keeps_every_figure_and_adds_no_claims():
     )
     assert validate_rephrase(ok + " It has been purchased for you.", approved=approved) is None
     assert validate_rephrase(ok.replace("485.44", "485.50"), approved=approved) is None
+    assert validate_rephrase(ok.replace("Rs 14.56 GST", "14.56% GST"), approved=approved) is None
 
 
 def test_disclosure_is_added_only_when_investing_is_discussed():
