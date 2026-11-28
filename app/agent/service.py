@@ -521,7 +521,8 @@ def chat_turn(
     initial = amend_decision(initial, message, last_proposal)
     initial = follow_up_decision(initial, message, last_reply, previous)
     decision = resolve_choice(initial, message, previous)
-    continued = decision != initial
+    # A resolved choice may have the same values as the router's decision.
+    continued = decision is not initial
     if not continued:
         decision = interpret_message(
             services,
@@ -565,6 +566,13 @@ def chat_turn(
         )
         draft = replace(draft, reply=reply)
     follow_up = next_choice(services.settings, decision)
+    target_proposal_id = None
+    if continued:
+        target_proposal_id = previous.get("amends_proposal_id")
+    elif last_proposal and (decision.note == "nevermind" or decision.note in _PROPOSAL_REVISIONS):
+        target_proposal_id = last_proposal.get("proposal_id")
+    if follow_up and target_proposal_id:
+        follow_up["amends_proposal_id"] = target_proposal_id
     private_document_ids: tuple[str, ...] = ()
     if decision.document_query:
         draft, private_document_ids = _answer_document_query(
@@ -591,15 +599,15 @@ def chat_turn(
         if draft.intent == Intent.BUY_INTENT and raw_amount is not None:
             purchase_terms = prepare_purchase(services, Decimal(raw_amount), request_id=request_id)
         elif draft.intent == Intent.SIP_INTENT:
-            if decision.note in {"revised_amount", "revised_sip"}:
+            if continued and previous.get("schedule"):
+                saved = previous["schedule"]
+                requested = date.fromisoformat(saved["start"]) if saved["start"] else None
+                anchor = saved["anchor"]
+            elif decision.note in {"revised_amount", "revised_sip"}:
                 requested = date.fromisoformat(last_proposal["start_date"])
                 anchor = (
                     last_proposal["anchor_day"] if decision.frequency == Frequency.MONTHLY else None
                 )
-            elif continued and previous.get("schedule"):
-                saved = previous["schedule"]
-                requested = date.fromisoformat(saved["start"]) if saved["start"] else None
-                anchor = saved["anchor"]
             else:
                 requested, anchor = sip_date_slots(message, today_ist(now))
             if follow_up and (requested or anchor is not None):
@@ -641,13 +649,9 @@ def chat_turn(
                 )
         except DomainError as exc:
             draft = _proposal_error(draft, exc)
-        revoked_proposal_id = None
-        if last_proposal and (
-            decision.note == "nevermind" or (proposal and decision.note in _PROPOSAL_REVISIONS)
-        ):
-            revoked_proposal_id = last_proposal.get("proposal_id")
-            if revoked_proposal_id:
-                revoke_proposal(conn, caller.user_id, revoked_proposal_id, now)
+        revoked_proposal_id = target_proposal_id if proposal or decision.note == "nevermind" else None
+        if revoked_proposal_id:
+            revoke_proposal(conn, caller.user_id, revoked_proposal_id, now)
         if proposal:
             proposal_id = proposal["proposal_id"]
             draft = replace(

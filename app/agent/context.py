@@ -17,6 +17,7 @@ from .slots import (
     amount_slot,
     anchor_day_slot,
     frequency_slot,
+    has_recurrence,
     sip_date_slots,
     standalone_rupees,
 )
@@ -166,21 +167,24 @@ def amend_decision(decision: RouteDecision, text: str, proposal: dict | None) ->
         sip_freq = Frequency(proposal["frequency"])
         tail = match.string[match.end() :].strip() if match else normalized
         if (
-            match
-            or re.fullmatch(
-                r"(?:(?:daily|weekly|monthly)(?: instead| please)?|switch to (?:daily|weekly|monthly))",
-                normalized,
-            )
-        ) and amount_slot(text) is None:
-            new_freq = frequency_slot(tail or normalized)
-            if new_freq is not None and anchor_day_slot(text) is None:
-                return replace(
-                    decision,
-                    intent=Intent.SIP_INTENT,
-                    amount=sip_amount,
-                    frequency=new_freq,
-                    note="revised_sip",
+            has_recurrence(tail)
+            and amount_slot(text, schedule=True) is None
+            and anchor_day_slot(text) is None
+            and (
+                match
+                or re.fullmatch(
+                    r"(?:(?:daily|weekly|monthly)(?: instead| please)?|switch to (?:daily|weekly|monthly))",
+                    normalized,
                 )
+            )
+        ):
+            return replace(
+                decision,
+                intent=Intent.SIP_INTENT,
+                amount=sip_amount,
+                frequency=frequency_slot(tail),
+                note="revised_sip",
+            )
         if (
             re.match(
                 r"^(?:start(?:ing)?|begin(?:ning)?|effective|from|on|anchor(?:ed)?)\b", normalized
@@ -195,7 +199,7 @@ def amend_decision(decision: RouteDecision, text: str, proposal: dict | None) ->
                 except DomainError:
                     has_date = True
             if has_date:
-                new_freq = frequency_slot(text) or sip_freq
+                new_freq = frequency_slot(text) if has_recurrence(normalized) else sip_freq
                 return replace(
                     decision,
                     intent=Intent.SIP_INTENT,

@@ -49,10 +49,16 @@ _VARIABLE_INTERVAL = re.compile(
     rf"\b(?:(?:every|each|per) (?!single )(?:[a-z]+(?:-[a-z]+)?|[0-9]+(?:st|nd|rd|th)?)"
     rf"|(?:twice|thrice|[0-9]+ times) (?:a|per|each|every)) {_TIME_UNIT}\b"
 )
+_WEEKDAY = r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+_WEEKDAY_CADENCE = re.compile(
+    rf"\b(?:(?:every|each)(?: (?:single|other|alternate|second|third|[0-9]+(?:st|nd|rd|th)?))?"
+    rf" {_WEEKDAY}s?|(?:on )?{_WEEKDAY}s)\b"
+)
 _PERIOD_PREFIX = r"(?:(?:every|each)(?: single)?|per|a)"
 _RELATIVE_TIME = r"(?! (?:ago|later|from now)\b)"
 _CADENCE = re.compile(
-    rf"(?P<unsupported>{_VARIABLE_INTERVAL.pattern}|\b(?:weekdays?|weekends?|fortnight(?:s|ly)?|"
+    rf"(?P<unsupported>{_VARIABLE_INTERVAL.pattern}|{_WEEKDAY_CADENCE.pattern}|"
+    r"\b(?:weekdays?|weekends?|fortnight(?:s|ly)?|"
     r"(?:bi|semi)[ -]?(?:weekly|monthly|annually)|quarterly|yearly|annually|hourly|"
     r"(?:every|each|per|a) (?:hour|quarter|year))\b)"
     rf"|(?P<daily>\b(?:daily|{_PERIOD_PREFIX} day{_RELATIVE_TIME}|roz(?:ana)?|har din)\b)"
@@ -142,7 +148,7 @@ def amount_slot(text: str, *, schedule: bool = False) -> Decimal | None:
     normalized = _strip_dates(normalize_text(text).translate(str.maketrans("−–—‒", "----")))
     if schedule:
         normalized = _ANCHOR_DAY.sub(" ", normalized)
-        normalized = _VARIABLE_INTERVAL.sub(" ", normalized)
+        normalized = _WEEKDAY_CADENCE.sub(" ", _VARIABLE_INTERVAL.sub(" ", normalized))
     if _FOREIGN_CURRENCY.search(normalized) or any(
         char != "₹" and unicodedata.category(char) == "Sc" for char in normalized
     ):
@@ -229,7 +235,7 @@ def _start_unclear() -> DomainError:
 
 
 def sip_date_slots(text: str, today: date) -> tuple[date | None, int | None]:
-    normalized = normalize_text(text)
+    normalized = _WEEKDAY_CADENCE.sub(" ", normalize_text(text))
     iso_dates = _ISO_DATE.findall(normalized)
     natural = list(_NATURAL_DATE.finditer(_ISO_DATE.sub(" ", normalized)))
     relatives = _RELATIVE_SIP_START.findall(normalized)

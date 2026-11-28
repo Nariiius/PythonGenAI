@@ -1,8 +1,10 @@
 import json
+from datetime import UTC, datetime
 
 import pytest
 
 from app.agent.gemini import GeneratedText
+from app.domain.clock import FixedClock
 
 
 class Labeller:
@@ -57,6 +59,9 @@ def test_model_sip_label_keeps_the_users_frequency(client, buyer_a, services):
         "Buy gold worth 500 rupees every two weeks",
         "Buy gold worth 500 rupees every 2 weeks",
         "Buy gold worth 500 rupees every eleven weeks",
+        "Buy ₹500 of gold every Monday",
+        "Buy ₹500 of gold on Mondays",
+        "Buy ₹500 of gold every 2nd Monday",
         "Start a 500 rupee gold SIP every other month",
         "Start a 500 rupee gold SIP daily or weekly",
     ],
@@ -73,6 +78,35 @@ def test_unsupported_sip_frequencies_ask_for_a_choice(client, buyer_a, services,
 
     choice = chat(client, buyer_a, "weekly")
     assert (choice["proposal"]["frequency"], choice["proposal"]["total_inr"]) == ("weekly", "500.00")
+
+
+@pytest.mark.parametrize(
+    ("revision", "start_date"),
+    [
+        ("Start tomorrow and run every two weeks", "2027-01-31"),
+        ("Make it every Monday", "2027-01-30"),
+    ],
+)
+def test_sip_amendment_waits_for_a_supported_cadence(
+    client, buyer_a, services, db, revision, start_date
+):
+    services.clock = FixedClock(datetime(2027, 1, 30, 12, 0, tzinfo=UTC))
+    original = chat(client, buyer_a, "Start a monthly SIP of 500")
+    original_id = original["proposal"]["proposal_id"]
+    unclear = chat(client, buyer_a, revision)
+    assert (unclear["intent"], unclear["outcome"]) == ("sip_intent", "clarification")
+    assert unclear["actions"] == []
+    assert "revoked_proposal_id" not in unclear
+    assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 1
+
+    selected = chat(client, buyer_a, "weekly")
+    assert selected["revoked_proposal_id"] == original_id
+    proposal = selected["proposal"]
+    assert (proposal["frequency"], proposal["total_inr"], proposal["start_date"]) == (
+        "weekly", "500.00", start_date,
+    )
+    denied = client.post("/sips", headers=buyer_a, json={"proposal_id": original_id})
+    assert (denied.status_code, denied.json()["error"]["code"]) == (409, "proposal_revoked")
 
 
 def test_model_cannot_replace_an_unsupported_cadence(client, buyer_a, services, db):
