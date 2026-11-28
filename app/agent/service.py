@@ -597,7 +597,9 @@ def chat_turn(
     try:
         raw_amount = draft.metadata.get("amount")
         if draft.intent == Intent.BUY_INTENT and raw_amount is not None:
-            purchase_terms = prepare_purchase(services, Decimal(raw_amount), request_id=request_id)
+            purchase_terms = prepare_purchase(
+                services, Decimal(raw_amount), request_id=request_id, user_id=caller.user_id
+            )
         elif draft.intent == Intent.SIP_INTENT:
             if continued and previous.get("schedule"):
                 saved = previous["schedule"]

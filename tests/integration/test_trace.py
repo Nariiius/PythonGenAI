@@ -109,6 +109,39 @@ def test_quote_trace_matches_caller_request_and_outage(client, buyer_a, buyer_b,
                 assert event["reason_code"] == "price_outage_simulated"
 
 
+def test_purchase_chat_price_decisions_are_in_buyer_trace(client, buyer_a, buyer_b, services):
+    from datetime import UTC, datetime
+
+    from app.domain.clock import FixedClock
+
+    services.clock = FixedClock(datetime(2027, 2, 1, 14, 0, tzinfo=UTC))
+    body = {"message": "Buy gold worth 500 rupees"}
+    quoted = client.post("/chat", headers=buyer_a, json=body)
+    assert quoted.json()["outcome"] == "proposal_pending"
+    services.clock.advance(seconds=services.settings.price_ttl_seconds + 1)
+    services.settings.simulate_price_outage = True
+    blocked = client.post("/chat", headers=buyer_a, json=body)
+    assert blocked.json()["reason_code"] == "price_unavailable"
+    assert blocked.json()["actions"] == []
+
+    owner = client.get("/me", headers=buyer_a).json()["user_id"]
+    events = {
+        event.data["request_id"]: event.data
+        for event in load_events(services.settings.log_path, owner)
+        if event.data["event_type"].startswith("price_")
+    }
+    assert events[quoted.headers["x-request-id"]]["price_source"] == "configured"
+    outage = events[blocked.headers["x-request-id"]]
+    assert outage["error_code"] == "price_unavailable"
+    assert outage["reason_code"] == "price_outage_simulated"
+    other = client.get("/me", headers=buyer_b).json()["user_id"]
+    assert load_events(services.settings.log_path, other)
+    assert all(
+        event.data["request_id"] not in events
+        for event in load_events(services.settings.log_path, other)
+    )
+
+
 def test_audit_jsonl_preserves_exact_receipt_breakdowns(client, buyer_a, services, capsys):
     from datetime import UTC, date, datetime
 
