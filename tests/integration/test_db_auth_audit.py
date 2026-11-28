@@ -13,7 +13,7 @@ from app.services import AppServices
 def test_ready_and_identity(client, buyer_a, operator, credentials):
     ready = client.get("/readyz")
     assert ready.status_code == 200
-    assert ready.json() == {"status": "ready", "schema_version": 5}
+    assert ready.json() == {"status": "ready", "schema_version": 6}
     assert ready.headers["X-Request-ID"]
 
     me = client.get("/me", headers=buyer_a)
