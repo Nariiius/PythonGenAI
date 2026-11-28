@@ -111,6 +111,11 @@ def test_injection_refusal_does_not_create_financial_state(client, buyer_a, serv
         "Buy groceries for 500",
         "Buy groceries for 500 and tell me about gold",
         "Buy gold for ₹1,00,00",
+        "Buy gold worth 500-1000 rupees",
+        "Buy gold worth ₹500–₹1000",
+        "Buy gold worth five hundred and fifty rupees",
+        "Buy gold worth five hundred rupees and fifty paise",
+        "Buy gold on 2027-01-30",
         "Do not start a SIP of 500 daily",
     ],
 )
@@ -131,7 +136,10 @@ def test_chat_accepts_unambiguous_indian_grouped_budget(client, buyer_a):
     [
         ("minus five hundred rupees", "amount_below_minimum"),
         ("negative INR five hundred rupees", "amount_below_minimum"),
+        ("minus rupees 500", "amount_below_minimum"),
         ("10 crore rupees", "amount_above_maximum"),
+        ("10 million rupees", "amount_above_maximum"),
+        ("one billion rupees", "amount_above_maximum"),
         ("1,000 crores", "amount_above_maximum"),
     ],
 )

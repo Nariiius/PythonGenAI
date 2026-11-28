@@ -21,7 +21,15 @@ _FOREIGN_CURRENCY = re.compile(
 _WEIGHT_UNIT = re.compile(
     r"\s*(?:(?:-|/|per)\s*)?(?:g|gms?|grams?|mgs?|milligrams?|kgs?|kilograms?|oz|ounces?|tolas?)\b"
 )
-_NEGATIVE_PREFIX = re.compile(r"(?:\b(?:minus|negative)\s+|-\s*)(?:(?:rs\.?|inr)\s*)?(?=₹?\s*[0-9])")
+_NEGATIVE_PREFIX = re.compile(
+    r"(?:\b(?:minus|negative)\s+|-\s*)(?:(?:rs\.?|inr|rupees?)\s*)?(?=₹?\s*[0-9])"
+)
+_AMOUNT_CONTINUATION = re.compile(
+    r"\s*-\s*₹?\s*[0-9]|\s+(?:(?:(?:rupees?|rupay[ea]?|inr|rs\.?) )?and )?"
+    r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+    r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b(?![- ]time\b)"
+)
 _ISO_DATE = re.compile(r"\b[0-9]{4}-[0-9]{2}-[0-9]{2}\b")
 _MONTHS = {
     "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3, "april": 4,
@@ -66,6 +74,12 @@ _SCALES = {
     "lac": 100000,
     "crore": 10000000,
     "crores": 10000000,
+    "million": 1000000,
+    "millions": 1000000,
+    "billion": 1000000000,
+    "billions": 1000000000,
+    "trillion": 1000000000000,
+    "trillions": 1000000000000,
 }
 _UNIT_WORDS = {
     "one": 1, "ek": 1, "two": 2, "do": 2, "three": 3, "teen": 3, "four": 4, "char": 4,
@@ -125,9 +139,9 @@ def _strip_dates(normalized: str) -> str:
 
 
 def amount_slot(text: str, *, schedule: bool = False) -> Decimal | None:
-    normalized = normalize_text(text).translate(str.maketrans("−–—‒", "----"))
+    normalized = _strip_dates(normalize_text(text).translate(str.maketrans("−–—‒", "----")))
     if schedule:
-        normalized = _ANCHOR_DAY.sub(" ", _strip_dates(normalized))
+        normalized = _ANCHOR_DAY.sub(" ", normalized)
         normalized = _VARIABLE_INTERVAL.sub(" ", normalized)
     if _FOREIGN_CURRENCY.search(normalized) or any(
         char != "₹" and unicodedata.category(char) == "Sc" for char in normalized
@@ -138,8 +152,11 @@ def amount_slot(text: str, *, schedule: bool = False) -> Decimal | None:
     if len(matches) != 1:
         return None
     match = matches[0]
-    if _WEIGHT_UNIT.match(normalized, match.end()) or re.match(
-        r"\s*(?:%|percent\b|per cent\b)", normalized[match.end() :]
+    tail = normalized[match.end() :]
+    if (
+        _WEIGHT_UNIT.match(tail)
+        or _AMOUNT_CONTINUATION.match(tail)
+        or re.match(r"\s*(?:%|percent\b|per cent\b)", tail)
     ):
         return None
     raw = match["amount"]
