@@ -1,6 +1,6 @@
 # Unfinished Work & Next Steps
 
-The demo passed Ruff, `make verify`, and 620 tests in Compose. The local suite passed 621 tests with Node.js available. These are the remaining implementation gaps and how I would approach them.
+The demo passed Ruff, `make verify`, and 632 tests in Compose. The local suite passed 633 tests with Node.js available. These are the remaining implementation gaps and how I would approach them.
 
 1. **Live Gold Price Feed & Real SafeGold / UPI Settlement**
    - *Current state:* Uses a configured demo rate (`₹7,768.00/g`) behind `PriceProvider` with a 5-minute SQLite cache and `SIMULATE_PRICE_OUTAGE` fault injection. Purchases and SIP instalments write simulated ledger entries; sell/redeem is not implemented.

@@ -128,6 +128,6 @@ Other inputs covered by regression tests include karat markings (`24k gold`), si
 | No double charge | Atomic confirmation and unique database constraints protect replays, including one ledger entry per SIP and scheduled date. |
 | User trace | JSONL ties chat, price observations, approvals and ledger activity to the same user and request IDs. `make trace USER=<user-id>` reads the logs alone. |
 | Price outage | `SIMULATE_PRICE_OUTAGE=true` forces a provider failure. Informational quotes disclose cached age or omit the price when the cache is empty. New transactions can use the cache within the lock; an expired or missing snapshot returns HTTP 503. |
-| Regression coverage | `make eval` exercises all 16 messages and six sequences. `make test` passed 620 tests in Compose, with one Node.js-backed check skipped and two opt-in Gemini checks deselected. Local `pytest -q` with Node.js passed 621 tests. |
+| Regression coverage | `make eval` exercises all 16 messages and six sequences. `make test` passed 632 tests in Compose, with one Node.js-backed check skipped and two opt-in Gemini checks deselected. Local `pytest -q` with Node.js passed 633 tests. |
 
 The application and transitive runtime/test dependencies are pinned in `requirements.lock`; the optional model package is in `pyproject.toml`. Default chat and tests use no Gemini key. Read [decision log](DECISION_LOG.md), [AI disclosure](AI_DISCLOSURE.md) and [unfinished items](UNFINISHED.md) before treating this demo as production software.
