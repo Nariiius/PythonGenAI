@@ -160,6 +160,42 @@ test("buyer sees exact terms alongside each confirmation button", async () => {
   assert.equal(card.children[0].textContent, "Confirm");
 });
 
+test("withdrawal disables the original proposal button and any replayed copy", async () => {
+  const requests = [];
+  const original = {
+    ...turn("chat-a", "Review"),
+    actions: [{ kind: "confirm_purchase", label: "Confirm purchase", proposal_id: "old" }],
+  };
+  const screen = loadDashboard((url, options) => {
+    if (url === "/me") return json({ user_id: "a", role: "buyer" });
+    if (url !== "/chat") {
+      if (url === "/purchases") requests.push(JSON.parse(options.body));
+      return json({ items: [] });
+    }
+    if (JSON.parse(options.body).message === "Make it 800") {
+      return json({
+        ...turn("chat-a", "Review the updated amount"),
+        revoked_proposal_id: "old",
+        actions: [{ kind: "confirm_purchase", label: "Confirm purchase", proposal_id: "new" }],
+      });
+    }
+    return json(original);
+  });
+  const lastButton = () => screen.id("messages").children.at(-1).children.at(-1);
+  await screen.connect("a");
+  await screen.chat("Buy 500 rupees of gold");
+  const originalButton = lastButton();
+  assert.equal(originalButton.disabled, false);
+  await screen.chat("Make it 800");
+  assert.equal(originalButton.disabled, true);
+  assert.equal(lastButton().disabled, false);
+  await originalButton.dispatch("click");
+  await screen.chat("Replay previous turn");
+  assert.equal(lastButton().disabled, true);
+  await lastButton().dispatch("click");
+  assert.deepEqual(requests, []);
+});
+
 test("lost chat and purchase responses retry exactly the same bodies and keys", async () => {
   const committed = new Map();
   const calls = { "/chat": [], "/purchases": [] };

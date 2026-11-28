@@ -7,6 +7,8 @@ let sessionGeneration = 0;
 let pendingChat = null;
 const actionRequests = new Map();
 const chatSipActions = [];
+// A null entry marks a withdrawn proposal, including if its turn is replayed.
+const proposalButtons = new Map();
 
 // In open demo mode the server accepts these names instead of a token.
 const DEMO_USERS = new Set(["buyer_a", "buyer_b"]);
@@ -21,6 +23,7 @@ function resetAccount() {
   pendingChat = null;
   actionRequests.clear();
   chatSipActions.length = 0;
+  proposalButtons.clear();
   byId("token").value = "";
   byId("message").value = "";
   byId("message").disabled = true;
@@ -92,13 +95,19 @@ function addAction(line, action, { trackSip = false } = {}) {
     ? { proposal_id: action.proposal_id }
     : { expected_version: action.expected_version });
   const identity = `${path}:${body}`;
+  const proposalId = action.proposal_id;
+  const revoked = () => proposalButtons.get(proposalId) === null;
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = action.label;
-  button.disabled = actionRequests.get(identity)?.finished || false;
+  button.disabled = revoked() || Boolean(actionRequests.get(identity)?.finished);
+  if (proposalId && !revoked()) {
+    if (!proposalButtons.has(proposalId)) proposalButtons.set(proposalId, []);
+    proposalButtons.get(proposalId).push(button);
+  }
   if (trackSip && action.sip_id) chatSipActions.push({ button, action });
   button.addEventListener("click", async () => {
-    if (session !== sessionGeneration || !userId) return;
+    if (session !== sessionGeneration || !userId || revoked()) return;
     let request = actionRequests.get(identity);
     if (request?.sending || request?.finished) return;
     if (!request) {
@@ -123,7 +132,7 @@ function addAction(line, action, { trackSip = false } = {}) {
       return;
     } finally {
       request.sending = false;
-      button.disabled = request.finished || false;
+      button.disabled = revoked() || Boolean(request.finished);
     }
     try {
       await refreshAccount(session);
@@ -135,6 +144,11 @@ function addAction(line, action, { trackSip = false } = {}) {
 }
 
 function showTurn(turn) {
+  const withdrawn = turn.revoked_proposal_id;
+  if (withdrawn) {
+    for (const button of proposalButtons.get(withdrawn) || []) button.disabled = true;
+    proposalButtons.set(withdrawn, null);
+  }
   const line = addLine("assistant", turn.reply);
   const modelLabels = {
     model_assisted: "Gemini",
