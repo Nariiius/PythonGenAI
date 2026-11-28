@@ -77,29 +77,40 @@ _AMEND = re.compile(
 
 
 def read_last_proposal(conn, user_id: str, conversation_id: str, now: datetime) -> dict | None:
-    """The newest recent pending purchase or SIP proposal, so "make it 2500" has a target."""
-    rows = conn.execute(
-        """SELECT t.response_json, p.expires_at, p.confirmed_at FROM turns t
+    """Find the latest quote or proposal the buyer can still refer to."""
+    row = conn.execute(
+        """SELECT t.response_json, p.expires_at, p.confirmed_at, p.revoked_at FROM turns t
            LEFT JOIN proposals p ON p.proposal_id=json_extract(t.response_json,'$.proposal.proposal_id')
                                  AND p.owner_user_id=t.owner_user_id
-           WHERE t.owner_user_id=? AND t.conversation_id=? AND t.created_at>=?
-           ORDER BY t.created_at DESC,t.rowid DESC LIMIT 5""",
+           WHERE t.owner_user_id=? AND t.conversation_id=?
+             AND (p.proposal_id IS NOT NULL OR
+                  (t.created_at>=? AND json_type(t.response_json,'$.quote')='object'))
+           ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1""",
         (user_id, conversation_id, utc_now_iso(now - timedelta(minutes=10))),
-    ).fetchall()
-    for row in rows:
-        turn = json.loads(row["response_json"])
-        if turn.get("quote"):
-            return {"kind": "quote", "breakdown": turn["quote"]}
-        proposal = turn.get("proposal")
-        if isinstance(proposal, dict) and proposal.get("status") == "pending":
-            if (
-                row["confirmed_at"]
-                or not row["expires_at"]
-                or row["expires_at"] <= utc_now_iso(now)
-            ):
-                return None
-            return proposal
-    return None
+    ).fetchone()
+    if row is None:
+        return None
+    turn = json.loads(row["response_json"])
+    if turn.get("quote"):
+        return {"kind": "quote", "breakdown": turn["quote"]}
+    if row["confirmed_at"] or row["revoked_at"] or row["expires_at"] <= utc_now_iso(now):
+        return None
+    return turn["proposal"]
+
+
+def revoke_proposal(conn, user_id: str, proposal_id: str, now: datetime) -> None:
+    stamp = utc_now_iso(now)
+    updated = conn.execute(
+        """UPDATE proposals SET revoked_at=?
+           WHERE proposal_id=? AND owner_user_id=? AND confirmed_at IS NULL
+             AND revoked_at IS NULL AND expires_at>?""",
+        (stamp, proposal_id, user_id, stamp),
+    )
+    if updated.rowcount != 1:
+        raise DomainError(
+            "proposal_changed",
+            "The original proposal is no longer pending. Check your Ledger or SIPs before retrying.",
+        )
 
 
 _QUOTE_TAX = re.compile(

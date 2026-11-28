@@ -51,6 +51,7 @@ from .context import (
     requested_chat_language,
     resolve_choice,
     resolve_language,
+    revoke_proposal,
 )
 from .facts import fact_texts
 from .guardrails import normalize_text
@@ -66,6 +67,7 @@ def _safe_message(intent: str, text: str) -> str:
 
 
 _KEEP_VERBATIM = {"confirmation_requires_button", "multiple_requests"}
+_PROPOSAL_REVISIONS = {"revised_amount", "revised_sip", "revised_schedule"}
 _CASUAL_ASSENT = frozenset(
     {
         "yes",
@@ -96,6 +98,7 @@ def _model_task(decision, draft: DraftTurn) -> str | None:
             "fd_comparison",
             "gold_comparison",
             "sip_schedule_explanation",
+            "nevermind",
         }
         or decision.document_query
         or draft.actions
@@ -496,13 +499,12 @@ def chat_turn(
             """SELECT 1 FROM proposals p
                JOIN turns t ON json_extract(t.response_json,'$.proposal.proposal_id')=p.proposal_id
                            AND t.owner_user_id=p.owner_user_id
-               WHERE p.owner_user_id=? AND t.conversation_id=? AND t.created_at>=?
-                 AND p.confirmed_at IS NULL AND p.expires_at>?
+               WHERE p.owner_user_id=? AND t.conversation_id=?
+                 AND p.confirmed_at IS NULL AND p.revoked_at IS NULL AND p.expires_at>?
                LIMIT 1""",
             (
                 caller.user_id,
                 active_conversation_id,
-                utc_now_iso(now - timedelta(minutes=10)),
                 utc_now_iso(now),
             ),
         ).fetchone()
@@ -639,6 +641,13 @@ def chat_turn(
                 )
         except DomainError as exc:
             draft = _proposal_error(draft, exc)
+        revoked_proposal_id = None
+        if last_proposal and (
+            decision.note == "nevermind" or (proposal and decision.note in _PROPOSAL_REVISIONS)
+        ):
+            revoked_proposal_id = last_proposal.get("proposal_id")
+            if revoked_proposal_id:
+                revoke_proposal(conn, caller.user_id, revoked_proposal_id, now)
         if proposal:
             proposal_id = proposal["proposal_id"]
             draft = replace(
@@ -688,6 +697,8 @@ def chat_turn(
             metadata=draft.metadata,
         )
         payload = {**turn_dict(turn), "idempotent_replay": False}
+        if revoked_proposal_id:
+            payload["revoked_proposal_id"] = revoked_proposal_id
         if decision.comparison:
             payload["comparison_topic"] = draft.metadata["comparison_topic"]
         if decision.note in {"sip_question", "sip_schedule_explanation"}:
@@ -721,6 +732,20 @@ def chat_turn(
         )
         from ..infra.audit import record
 
+        if revoked_proposal_id:
+            record(
+                conn,
+                event_type="proposal_revoked",
+                request_id=request_id,
+                user_id=caller.user_id,
+                occurred_at=now,
+                fields={
+                    "conversation_id": active_conversation_id,
+                    "proposal_id": revoked_proposal_id,
+                    "status": "revoked",
+                    "reason_code": "superseded" if proposal else "dismissed",
+                },
+            )
         record(
             conn,
             event_type="chat_routed",
