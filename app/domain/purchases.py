@@ -12,7 +12,7 @@ from decimal import Decimal
 
 from ..infra.db import write_tx
 from .clock import parse_utc, utc_now_iso
-from .guards import price_outage, require_writes_allowed
+from .guards import price_outage, require_proposal_not_revoked, require_writes_allowed
 from .idempotency import (
     ReplayIntent,
     StoredResponse,
@@ -287,6 +287,7 @@ def confirm_purchase(
                 raise DomainError(
                     "proposal_kind_mismatch", "This proposal is not a purchase.", status=409
                 )
+            require_proposal_not_revoked(row["revoked_at"])
             services.logger.emit(
                 "approval_received",
                 request_id=request_id,

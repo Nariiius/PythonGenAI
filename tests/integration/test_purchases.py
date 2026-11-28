@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 
 def test_purchase_preview_confirm_and_replay(client, buyer_a):
     preview = client.post(
@@ -65,6 +67,25 @@ def test_purchase_proposal_is_not_visible_to_another_buyer(client, buyer_a, buye
 def test_purchase_rejects_numeric_json_amount(client, buyer_a):
     response = client.post("/purchases/preview", headers=buyer_a, json={"total_inr": 10})
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "details"),
+    [
+        ("/purchases", {"total_inr": "500"}),
+        ("/sips", {"total_inr": "500", "frequency": "monthly"}),
+    ],
+)
+def test_revoked_proposal_cannot_be_confirmed(client, buyer_a, db, endpoint, details):
+    preview = client.post(f"{endpoint}/preview", headers=buyer_a, json=details)
+    body = {"proposal_id": preview.json()["proposal_id"]}
+    db.execute("UPDATE proposals SET revoked_at=created_at WHERE proposal_id=?", (body["proposal_id"],))
+    db.commit()
+
+    response = client.post(endpoint, headers=buyer_a, json=body)
+    assert (response.status_code, response.json()["error"]["code"]) == (409, "proposal_revoked")
+    assert db.execute("SELECT COUNT(*) FROM sips").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
 
 
 def test_confirmation_checks_against_the_breakdown_shown_to_buyer(client, buyer_a, services):

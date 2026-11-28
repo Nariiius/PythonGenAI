@@ -11,7 +11,7 @@ from decimal import Decimal
 
 from ..infra.db import write_tx
 from .clock import Clock, parse_utc, today_ist, utc_now_iso
-from .guards import require_writes_allowed
+from .guards import require_proposal_not_revoked, require_writes_allowed
 from .idempotency import ReplayIntent, apply_replay, find_replay, save_result
 from .money import calculate_purchase, parse_amount
 from .pricing import fetch_price
@@ -217,6 +217,7 @@ def confirm_sip(
             raise DomainError("not_found", "Proposal not found.", status=404)
         if row["kind"] != "sip":
             raise DomainError("proposal_kind_mismatch", "This proposal is not a SIP.", status=409)
+        require_proposal_not_revoked(row["revoked_at"])
         services.logger.emit(
             "approval_received",
             request_id=request_id,
