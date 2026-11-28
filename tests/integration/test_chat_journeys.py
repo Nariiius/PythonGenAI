@@ -153,3 +153,11 @@ def test_fd_follow_up_and_simplification_stay_on_topic(client, buyer_a):
     assert "An FD's interest" in compare["reply"]
     assert simpler["reply"].startswith("An FD pays an agreed rate of interest.")
     assert len(simpler["reply"]) < len(compare["reply"])
+
+
+def test_income_and_gain_questions_explain_different_things(client, buyer_a):
+    income = chat(client, buyer_a, "Does gold pay me anything every month?")
+    gain = chat(client, buyer_a, "So how do I actually make money?")
+    assert "monthly payout" in income["reply"]
+    assert "selling for more than you paid" in gain["reply"]
+    assert income["reply"] != gain["reply"]

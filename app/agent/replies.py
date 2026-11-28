@@ -64,9 +64,14 @@ _TOPICS = (
         "Haan, gold ka daam gir sakta hai. GST aur buy-sell rate ka farq bhi aapko wapas milne wali rakam par asar dalta hai.",
     ),
     (
-        re.compile(r"\b(?:pay me|make money)\b"),
-        "Gold pays no interest or regular income. A gain depends on the sell price rising enough to cover what you paid, including costs.",
-        "Gold par regular income ya interest nahi milta. Fayda tab hota hai jab bechne par kharche mila kar di gayi rakam se zyada mile.",
+        re.compile(r"\bpay me\b"),
+        "Gold pays no interest or regular income. Holding it won’t give you a monthly payout.",
+        "Gold par interest ya regular income nahi milti. Sirf hold karne se har mahine payout nahi aata.",
+    ),
+    (
+        re.compile(r"\bmake money\b"),
+        "A gain depends on selling for more than you paid, including GST. The gap between the buy and sell rates affects how much the price has to rise.",
+        "Fayda tab hota hai jab bechne par GST mila kar di gayi rakam se zyada mile. Buy aur sell rates ke farq ka bhi asar padta hai.",
     ),
     (
         re.compile(r"\bneed this money\b"),
