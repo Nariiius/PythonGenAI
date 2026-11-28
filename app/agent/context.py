@@ -246,7 +246,7 @@ def follow_up_decision(
         and is_sip_question(normalized)
         and re.search(r"\b(?:stop|paus\w*|skip|miss|cancel|afford|break|resum\w*)\b", normalized)
     ):
-        return replace(decision, intent=Intent.GOLD_QA, note="sip_question")
+        return replace(decision, intent=Intent.GOLD_QA, note="sip_schedule_explanation")
     if decision.intent == Intent.OFF_TOPIC and not decision.note and last_reply:
         on_gold = last_reply[1] in {Intent.GOLD_QA.value, Intent.PRICE_QUOTE.value}
         if on_gold and re.search(

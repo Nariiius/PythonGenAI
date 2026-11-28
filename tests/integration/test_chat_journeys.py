@@ -134,6 +134,7 @@ def test_sip_explanation_keeps_the_topic_for_pause_and_resume(client, buyer_a):
     assert len({turn["reply"] for turn in (intro, pause, resume)}) == 3
     assert "while it’s paused" in pause["reply"]
     assert "next scheduled date" in resume["reply"]
+    assert pause["model_mode"] == resume["model_mode"] == "offline"
     assert all(turn["actions"] == [] for turn in (intro, pause, resume))
 
 

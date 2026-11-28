@@ -473,7 +473,7 @@ def draft_reply(
         if hinglish
         else "Gold prices can move both ways, and GST plus the buy/sell spread add cost. Returns aren’t guaranteed. Digital gold is not SEBI-regulated, and this isn’t personalized investment advice."
     )
-    if decision.note == "sip_question":
+    if decision.note in {"sip_question", "sip_schedule_explanation"}:
         reply = (
             "Gold SIP mein aap ek amount aur schedule chunte hain. Har baar us din ke rate par "
             "gold milta hai. Break chahiye toh plan pause karein aur baad mein resume karein."

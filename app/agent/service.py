@@ -89,7 +89,14 @@ _CASUAL_ASSENT = frozenset(
 def _model_task(decision, draft: DraftTurn) -> str | None:
     """Which model job, if any, may word this reply. Actions and private data never qualify."""
     if (
-        decision.note in {"quote_tax", "ledger_help", "fd_comparison", "gold_comparison"}
+        decision.note
+        in {
+            "quote_tax",
+            "ledger_help",
+            "fd_comparison",
+            "gold_comparison",
+            "sip_schedule_explanation",
+        }
         or decision.document_query
         or draft.actions
         or draft.reason_code in _KEEP_VERBATIM
@@ -683,7 +690,7 @@ def chat_turn(
         payload = {**turn_dict(turn), "idempotent_replay": False}
         if decision.comparison:
             payload["comparison_topic"] = draft.metadata["comparison_topic"]
-        if decision.note == "sip_question":
+        if decision.note in {"sip_question", "sip_schedule_explanation"}:
             payload["discussion"] = "sip"
         if requested_language:
             payload["requested_language"] = requested_language.value
