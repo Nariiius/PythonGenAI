@@ -10,6 +10,11 @@ from ..domain.types import DomainError
 from .db import write_tx
 from .document_retention import sweep_documents
 
+# Older SIP preview records have no scope and their hashes cannot identify explicit keys.
+# Keep those records so retries can still find the original preview after an upgrade.
+_EXPIRED_REPLAY = """expires_at IS NOT NULL AND expires_at<=?
+    AND (operation<>'sip.preview' OR scope_kind IS NOT NULL)"""
+
 
 def sweep_expired(services, *, limit: int = 100, stale_upload_seconds: int = 300) -> dict:
     if not 1 <= limit <= 1000:
@@ -61,9 +66,8 @@ def sweep_expired(services, *, limit: int = 100, stale_upload_seconds: int = 300
             )
         counts["preferences_expired"] = len(preferences)
         counts["replays_expired"] = conn.execute(
-            """DELETE FROM idempotency_records WHERE rowid IN (
-                   SELECT rowid FROM idempotency_records
-                   WHERE expires_at IS NOT NULL AND expires_at<=? LIMIT ?
+            f"""DELETE FROM idempotency_records WHERE rowid IN (
+                   SELECT rowid FROM idempotency_records WHERE {_EXPIRED_REPLAY} LIMIT ?
                )""",
             (now_iso, limit),
         ).rowcount
@@ -75,11 +79,10 @@ def sweep_expired(services, *, limit: int = 100, stale_upload_seconds: int = 300
     conn = services.connect()
     try:
         remaining = conn.execute(
-            """SELECT EXISTS(
+            f"""SELECT EXISTS(
                    SELECT 1 FROM conversations WHERE expires_at<=?
                    UNION ALL SELECT 1 FROM preferences WHERE expires_at<=?
-                   UNION ALL SELECT 1 FROM idempotency_records
-                     WHERE expires_at IS NOT NULL AND expires_at<=?
+                   UNION ALL SELECT 1 FROM idempotency_records WHERE {_EXPIRED_REPLAY}
                    UNION ALL SELECT 1 FROM budgets WHERE expires_at<=?
                    UNION ALL SELECT 1 FROM documents WHERE status='active' AND expires_at<=?
                    UNION ALL SELECT 1 FROM documents WHERE status='staging' AND created_at<=?

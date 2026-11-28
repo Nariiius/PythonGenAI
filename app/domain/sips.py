@@ -34,10 +34,12 @@ from .types import (
 )
 
 
-def _replay(services, intent: ReplayIntent, request_id: str, operation: str):
+def _replay(
+    services, intent: ReplayIntent, request_id: str, operation: str, *, include_expired: bool = False
+):
     conn = services.connect()
     try:
-        result = find_replay(conn, intent, services.clock.now())
+        result = find_replay(conn, intent, services.clock.now(), include_expired=include_expired)
     finally:
         conn.close()
     if result is not None:
@@ -169,20 +171,22 @@ def store_sip_proposal(
 def preview_sip(
     services, caller: Caller, request: SipRequest, intent: ReplayIntent, *, request_id: str
 ) -> tuple[dict, bool]:
-    stored = _replay(services, intent, request_id, "sip.preview")
+    # The approval deadline and an explicit request's replay lifetime are independent.
+    # Include expired records when upgrading from versions that used the same deadline for both.
+    stored = _replay(services, intent, request_id, "sip.preview", include_expired=intent.explicit)
     if stored:
         return apply_replay(stored.payload), True
     with write_tx(services.connect) as conn:
         now = services.clock.now()
-        stored = find_replay(conn, intent, now)
+        stored = find_replay(conn, intent, now, include_expired=intent.explicit)
         if stored:
             return apply_replay(stored.payload), True
         payload = store_sip_proposal(
             conn, services, caller, request, now=now, request_id=request_id
         )
-        save_result(
-            conn, intent, payload, now, http_status=201, expires_at=parse_utc(payload["expires_at"])
-        )
+        scoped = replace(intent, scope_kind="proposal", scope_id=payload["proposal_id"])
+        expiry = None if intent.explicit else parse_utc(payload["expires_at"])
+        save_result(conn, scoped, payload, now, http_status=201, expires_at=expiry)
     return payload, False
 
 
