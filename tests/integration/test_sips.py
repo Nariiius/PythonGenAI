@@ -1,6 +1,8 @@
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
+import pytest
+
 from app.domain.clock import FixedClock
 from app.domain.sips import execute_slot, run_due
 
@@ -42,6 +44,48 @@ def test_monthly_day_31_sip_executes_each_due_slot_once(client, buyer_a, service
         conn.close()
     assert dates == ["2027-01-31", "2027-02-28", "2027-03-31"]
     assert run_due(services, through_date=date(2027, 3, 31)).committed == 0
+
+    path = f"/sips/{sip_id}"
+    pause = client.post(f"{path}/pause", headers=buyer_a, json={"expected_version": 1})
+    assert pause.status_code == 200
+    resume = client.post(f"{path}/resume", headers=buyer_a, json={"expected_version": 2})
+    assert resume.status_code == 200
+    assert resume.json()["next_run_date"] == "2027-04-30"
+    next_run = run_due(services, through_date=date(2027, 4, 30), limit=5)
+    assert (next_run.attempted, next_run.committed, next_run.replayed) == (1, 1, 0)
+    assert next_run.has_more is False
+
+
+@pytest.mark.parametrize(("rewound_to", "replays"), [("2027-01-30", 1), ("2027-01-31", 0)])
+def test_due_runner_recovers_a_legacy_cursor(client, buyer_a, services, db, rewound_to, replays):
+    services.clock = FixedClock(datetime(2027, 1, 30, 12, tzinfo=UTC))
+    preview = client.post(
+        "/sips/preview", headers=buyer_a, json={"total_inr": "100.00", "frequency": "daily"}
+    )
+    assert preview.status_code == 201
+    created = client.post(
+        "/sips", headers=buyer_a, json={"proposal_id": preview.json()["proposal_id"]}
+    )
+    assert created.status_code == 201
+    sip_id = created.json()["sip_id"]
+    path = f"/sips/{sip_id}"
+    assert run_due(services, through_date=date(2027, 1, 30)).committed == 1
+    assert client.post(f"{path}/pause", headers=buyer_a, json={"expected_version": 1}).status_code == 200
+    services.clock.advance(days=2)
+    assert client.post(f"{path}/resume", headers=buyer_a, json={"expected_version": 2}).status_code == 200
+    assert run_due(services, through_date=date(2027, 2, 3)).committed == 2
+
+    db.execute("UPDATE sips SET next_run_date=? WHERE sip_id=?", (rewound_to, sip_id))
+    db.commit()
+    result = run_due(services, through_date=date(2027, 2, 4), limit=5)
+    assert (result.attempted, result.replayed, result.skipped, result.committed) == (
+        2, replays, 1 - replays, 1
+    )
+    assert result.has_more is False
+    receipts = client.get(f"{path}/instalments", headers=buyer_a).json()["items"]
+    assert sorted(row["scheduled_date"] for row in receipts) == [
+        "2027-01-30", "2027-02-02", "2027-02-03", "2027-02-04",
+    ]
 
 
 def test_sip_lifecycle_uses_versions_and_rejects_cross_owner(client, buyer_a, buyer_b, services):
