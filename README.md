@@ -2,6 +2,8 @@
 
 A local FastAPI demo for gold questions, exact purchase quotes, confirmed purchases, recurring SIPs, private synthetic documents, and user-owned support and history. Transactions and prices are simulated; this project does not move money or contact a live gold-price feed.
 
+**Architecture:** see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the system diagrams, request flows, data model and repository map.
+
 ## Run it
 
 Run these commands from the repository root with Docker Compose v2 running. The default stack needs no hosted API credentials.
