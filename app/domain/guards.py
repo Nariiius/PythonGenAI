@@ -1,4 +1,4 @@
-"""Database-backed write and price switches."""
+"""Guards for financial writes, proposals and price availability."""
 
 from __future__ import annotations
 
@@ -20,6 +20,13 @@ def write_paused(conn: sqlite3.Connection) -> bool:
 
 def price_outage(conn: sqlite3.Connection) -> bool:
     return get_bool(conn, "simulated_price_outage", False)
+
+
+def require_proposal_not_revoked(revoked_at: str | None) -> None:
+    if revoked_at is not None:
+        raise DomainError(
+            "proposal_revoked", "This proposal was replaced or dismissed. Request a fresh proposal."
+        )
 
 
 def require_writes_allowed(conn: sqlite3.Connection) -> None:

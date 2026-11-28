@@ -8,12 +8,12 @@ from __future__ import annotations
 
 from ..domain.money import GST_DIVISOR
 
-_GST = f"{(GST_DIVISOR - 1) * 100:.0f}%"
+GST_PERCENT = f"{(GST_DIVISOR - 1) * 100:.0f}"
 
 FACTS: tuple[tuple[str, str], ...] = (
     (
         "gst",
-        f"A digital-gold purchase carries {_GST} GST. In this demo the amount the user enters is "
+        f"A digital-gold purchase carries {GST_PERCENT}% GST. In this demo the amount the user enters is "
         "the total they pay and GST is taken out of it: a total of Rs 500.00 is Rs 485.44 of "
         "gold plus Rs 14.56 GST.",
     ),

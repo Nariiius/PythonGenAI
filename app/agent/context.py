@@ -17,6 +17,7 @@ from .slots import (
     amount_slot,
     anchor_day_slot,
     frequency_slot,
+    has_recurrence,
     sip_date_slots,
     standalone_rupees,
 )
@@ -77,29 +78,40 @@ _AMEND = re.compile(
 
 
 def read_last_proposal(conn, user_id: str, conversation_id: str, now: datetime) -> dict | None:
-    """The newest recent pending purchase or SIP proposal, so "make it 2500" has a target."""
-    rows = conn.execute(
-        """SELECT t.response_json, p.expires_at, p.confirmed_at FROM turns t
+    """Find the latest quote or proposal the buyer can still refer to."""
+    row = conn.execute(
+        """SELECT t.response_json, p.expires_at, p.confirmed_at, p.revoked_at FROM turns t
            LEFT JOIN proposals p ON p.proposal_id=json_extract(t.response_json,'$.proposal.proposal_id')
                                  AND p.owner_user_id=t.owner_user_id
-           WHERE t.owner_user_id=? AND t.conversation_id=? AND t.created_at>=?
-           ORDER BY t.created_at DESC,t.rowid DESC LIMIT 5""",
+           WHERE t.owner_user_id=? AND t.conversation_id=?
+             AND (p.proposal_id IS NOT NULL OR
+                  (t.created_at>=? AND json_type(t.response_json,'$.quote')='object'))
+           ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1""",
         (user_id, conversation_id, utc_now_iso(now - timedelta(minutes=10))),
-    ).fetchall()
-    for row in rows:
-        turn = json.loads(row["response_json"])
-        if turn.get("quote"):
-            return {"kind": "quote", "breakdown": turn["quote"]}
-        proposal = turn.get("proposal")
-        if isinstance(proposal, dict) and proposal.get("status") == "pending":
-            if (
-                row["confirmed_at"]
-                or not row["expires_at"]
-                or row["expires_at"] <= utc_now_iso(now)
-            ):
-                return None
-            return proposal
-    return None
+    ).fetchone()
+    if row is None:
+        return None
+    turn = json.loads(row["response_json"])
+    if turn.get("quote"):
+        return {"kind": "quote", "breakdown": turn["quote"]}
+    if row["confirmed_at"] or row["revoked_at"] or row["expires_at"] <= utc_now_iso(now):
+        return None
+    return turn["proposal"]
+
+
+def revoke_proposal(conn, user_id: str, proposal_id: str, now: datetime) -> None:
+    stamp = utc_now_iso(now)
+    updated = conn.execute(
+        """UPDATE proposals SET revoked_at=?
+           WHERE proposal_id=? AND owner_user_id=? AND confirmed_at IS NULL
+             AND revoked_at IS NULL AND expires_at>?""",
+        (stamp, proposal_id, user_id, stamp),
+    )
+    if updated.rowcount != 1:
+        raise DomainError(
+            "proposal_changed",
+            "The original proposal is no longer pending. Check your Ledger or SIPs before retrying.",
+        )
 
 
 _QUOTE_TAX = re.compile(
@@ -155,21 +167,24 @@ def amend_decision(decision: RouteDecision, text: str, proposal: dict | None) ->
         sip_freq = Frequency(proposal["frequency"])
         tail = match.string[match.end() :].strip() if match else normalized
         if (
-            match
-            or re.fullmatch(
-                r"(?:(?:daily|weekly|monthly)(?: instead| please)?|switch to (?:daily|weekly|monthly))",
-                normalized,
-            )
-        ) and amount_slot(text) is None:
-            new_freq = frequency_slot(tail or normalized)
-            if new_freq is not None and anchor_day_slot(text) is None:
-                return replace(
-                    decision,
-                    intent=Intent.SIP_INTENT,
-                    amount=sip_amount,
-                    frequency=new_freq,
-                    note="revised_sip",
+            has_recurrence(tail)
+            and amount_slot(text, schedule=True) is None
+            and anchor_day_slot(text) is None
+            and (
+                match
+                or re.fullmatch(
+                    r"(?:(?:daily|weekly|monthly)(?: instead| please)?|switch to (?:daily|weekly|monthly))",
+                    normalized,
                 )
+            )
+        ):
+            return replace(
+                decision,
+                intent=Intent.SIP_INTENT,
+                amount=sip_amount,
+                frequency=frequency_slot(tail),
+                note="revised_sip",
+            )
         if (
             re.match(
                 r"^(?:start(?:ing)?|begin(?:ning)?|effective|from|on|anchor(?:ed)?)\b", normalized
@@ -184,7 +199,7 @@ def amend_decision(decision: RouteDecision, text: str, proposal: dict | None) ->
                 except DomainError:
                     has_date = True
             if has_date:
-                new_freq = frequency_slot(text) or sip_freq
+                new_freq = frequency_slot(text) if has_recurrence(normalized) else sip_freq
                 return replace(
                     decision,
                     intent=Intent.SIP_INTENT,

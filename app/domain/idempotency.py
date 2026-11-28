@@ -94,7 +94,9 @@ def namespace_fallback(intent: ReplayIntent, scope: str, *, secret: bytes) -> Re
     return replace(intent, key_digest=_digest(secret, f"scoped:{intent.key_digest}:{scope}"))
 
 
-def find_replay(conn, intent: ReplayIntent, now: datetime) -> StoredResponse | None:
+def find_replay(
+    conn, intent: ReplayIntent, now: datetime, *, include_expired: bool = False
+) -> StoredResponse | None:
     row = conn.execute(
         """
         SELECT request_digest, http_status, response_json, expires_at, erased
@@ -105,7 +107,7 @@ def find_replay(conn, intent: ReplayIntent, now: datetime) -> StoredResponse | N
     ).fetchone()
     if row is None:
         return None
-    if row["expires_at"] is not None:
+    if row["expires_at"] is not None and not include_expired:
         expires = datetime.fromisoformat(str(row["expires_at"]).replace("Z", "+00:00"))
         if expires <= now:
             return None

@@ -170,6 +170,14 @@ def test_provider_exception_falls_back_without_logging_exception_text(client, bu
     assert "PRIVATE-PROVIDER-ERROR" not in services.settings.log_path.read_text(encoding="utf-8")
 
 
+def test_wrong_gst_rate_falls_back_to_the_deterministic_rate(client, buyer_a, services):
+    services.text_generator = FakeGenerator("Digital gold purchases incur GST at 14.56%.")
+    result = chat(client, buyer_a, "What is the GST on digital gold?")
+    assert result["model_mode"] == "offline_fallback"
+    assert "3% GST" in result["reply"]
+    assert "14.56%" not in result["reply"]
+
+
 def test_private_document_text_never_reaches_the_model_or_later_context(client, buyer_a, services):
     generator = FakeGenerator()
     services.text_generator = generator

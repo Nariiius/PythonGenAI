@@ -1,7 +1,10 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from threading import Event
 
 import pytest
 
+from app.agent import service as chat_service
 from app.domain.clock import FixedClock
 
 
@@ -108,6 +111,11 @@ def test_injection_refusal_does_not_create_financial_state(client, buyer_a, serv
         "Buy groceries for 500",
         "Buy groceries for 500 and tell me about gold",
         "Buy gold for ₹1,00,00",
+        "Buy gold worth 500-1000 rupees",
+        "Buy gold worth ₹500–₹1000",
+        "Buy gold worth five hundred and fifty rupees",
+        "Buy gold worth five hundred rupees and fifty paise",
+        "Buy gold on 2027-01-30",
         "Do not start a SIP of 500 daily",
     ],
 )
@@ -128,7 +136,10 @@ def test_chat_accepts_unambiguous_indian_grouped_budget(client, buyer_a):
     [
         ("minus five hundred rupees", "amount_below_minimum"),
         ("negative INR five hundred rupees", "amount_below_minimum"),
+        ("minus rupees 500", "amount_below_minimum"),
         ("10 crore rupees", "amount_above_maximum"),
+        ("10 million rupees", "amount_above_maximum"),
+        ("one billion rupees", "amount_above_maximum"),
         ("1,000 crores", "amount_above_maximum"),
     ],
 )
@@ -496,6 +507,10 @@ def test_amending_a_pending_proposal_makes_a_new_confirmable_one(client, buyer_a
     second = say("ok make it 2500")
     assert second["proposal"]["breakdown"]["total_inr"] == "2500.00"
     assert second["proposal"]["proposal_id"] != first["proposal"]["proposal_id"]
+    old = {"proposal_id": first["proposal"]["proposal_id"]}
+    assert second["revoked_proposal_id"] == old["proposal_id"]
+    denied = client.post("/purchases", headers=buyer_a, json=old)
+    assert (denied.status_code, denied.json()["error"]["code"]) == (409, "proposal_revoked")
     sip = say("start a weekly SIP of 200 rupees")
     changed = say("actually change it to 300")
     assert (changed["proposal"]["total_inr"], changed["proposal"]["frequency"]) == (
@@ -505,6 +520,79 @@ def test_amending_a_pending_proposal_makes_a_new_confirmable_one(client, buyer_a
     assert changed["proposal"]["kind"] == "sip"
     assert sip["proposal"]["proposal_id"] != changed["proposal"]["proposal_id"]
     assert db.execute("SELECT COUNT(*) FROM ledger").fetchone()[0] == 0
+    confirm = client.post(
+        "/purchases", headers=buyer_a, json={"proposal_id": second["proposal"]["proposal_id"]}
+    )
+    assert confirm.status_code == 201
+    assert db.execute("SELECT total_inr FROM ledger").fetchone()[0] == "2500.00"
+
+
+def test_dismissing_a_still_live_sip_proposal_revokes_it(client, buyer_a, services, db):
+    services.clock = FixedClock(datetime(2027, 1, 30, 12, 0, tzinfo=UTC))
+    pending = client.post(
+        "/chat", headers=buyer_a, json={"message": "Start a monthly SIP of 500"}
+    ).json()
+    services.clock.advance(seconds=11 * 60)
+    body = {"message": "Cancel that", "conversation_id": pending["conversation_id"]}
+    headers = {**buyer_a, "Idempotency-Key": "dismiss-pending-sip"}
+    dismissed = client.post("/chat", headers=headers, json=body).json()
+    sip_id = pending["proposal"]["proposal_id"]
+    assert dismissed["revoked_proposal_id"] == sip_id
+    assert client.post("/chat", headers=headers, json=body).json() == {
+        **dismissed, "idempotent_replay": True,
+    }
+    denied = client.post("/sips", headers=buyer_a, json={"proposal_id": sip_id})
+    assert (denied.status_code, denied.json()["error"]["code"]) == (409, "proposal_revoked")
+    assert db.execute("SELECT COUNT(*) FROM sips").fetchone()[0] == 0
+
+
+def test_an_invalid_revision_keeps_the_original_proposal(client, buyer_a):
+    initial = client.post(
+        "/chat", headers=buyer_a, json={"message": "Buy gold worth 500 rupees"}
+    ).json()
+    rejected = client.post(
+        "/chat", headers=buyer_a,
+        json={"message": "Make it 5", "conversation_id": initial["conversation_id"]},
+    ).json()
+    assert rejected["reason_code"] == "amount_below_minimum"
+    confirm = client.post(
+        "/purchases", headers=buyer_a, json={"proposal_id": initial["proposal"]["proposal_id"]}
+    )
+    assert confirm.status_code == 201
+
+
+def test_revision_cannot_replace_a_concurrently_confirmed_purchase(client, buyer_a, db, monkeypatch):
+    initial = client.post(
+        "/chat", headers=buyer_a, json={"message": "Buy gold worth 500 rupees"}
+    ).json()
+    revising, proceed = Event(), Event()
+    prepare = chat_service.prepare_purchase
+
+    def delay_revision(*args, **kwargs):
+        revising.set()
+        assert proceed.wait(timeout=5)
+        return prepare(*args, **kwargs)
+
+    monkeypatch.setattr(chat_service, "prepare_purchase", delay_revision)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        revision = pool.submit(
+            client.post, "/chat", headers=buyer_a,
+            json={"message": "Make it 800", "conversation_id": initial["conversation_id"]},
+        )
+        try:
+            assert revising.wait(timeout=5)
+            confirm = client.post(
+                "/purchases", headers=buyer_a,
+                json={"proposal_id": initial["proposal"]["proposal_id"]},
+            )
+            assert confirm.status_code == 201
+        finally:
+            proceed.set()
+        response = revision.result(timeout=5)
+
+    assert (response.status_code, response.json()["error"]["code"]) == (409, "proposal_changed")
+    assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 1
+    assert db.execute("SELECT total_inr FROM ledger").fetchone()[0] == "500.00"
 
 
 def test_proposal_replies_state_the_amount_the_buyer_asked_for(client, buyer_a):

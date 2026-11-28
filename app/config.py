@@ -81,7 +81,7 @@ class Settings(BaseSettings):
     document_quota: int = 20
 
     source_version: str = "v1"
-    schema_version: int = 5
+    schema_version: int = 6
     release_version: str = "0.1.0"
 
     @field_validator(

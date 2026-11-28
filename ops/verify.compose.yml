@@ -4,3 +4,4 @@ services:
     ports: !reset []
     environment:
       APP_PROFILE: verify
+      OPEN_DEMO_ACCESS: "true"
