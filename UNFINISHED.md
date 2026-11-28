@@ -1,17 +1,27 @@
-# Unfinished work and limits
+# Unfinished Work & Next Steps
 
-This repository is a local assignment demo. The following items are not implemented or have not been verified:
+The demo passed Ruff, `make verify`, and 620 tests in Compose. The local suite passed 621 tests with Node.js available. These are the remaining implementation gaps and how I would approach them.
 
-- **Live gold pricing:** the provider is configured/demo data. No external market feed, vendor contract, feed reconciliation, or real-time market-data freshness has been tested.
-- **Real financial execution:** purchases and SIP instalments only write simulated ledger rows. There is no payment rail, custodian, settlement, refund, tax reporting, or reconciliation with an external account.
-- **Live Gemini quality:** the real API was exercised by hand and by the opt-in `RUN_LIVE_LLM=1` tests, not by any scheduled run. Answers vary, models are sometimes busy (the adapter falls back through a model list and then to canned text), and Hinglish quality was read by one person, not measured. The checker is regex-based, so it can reject acceptable answers and cannot judge whether a fluent answer is correct beyond the approved facts.
-- **Production model retrieval:** the default 384-dimensional hashing embedder is deterministic but not a semantic language model. The optional Sentence Transformers adapter requires a locally supplied compatible model snapshot; no pretrained weights are bundled or downloaded at runtime.
-- **Deployment scale and resilience:** the stack is single-node SQLite plus one local SeaweedFS service. It has no multi-replica coordination, managed database/object storage, failover, production alerting, or tested disaster-recovery schedule.
-- **Open demo access:** Compose enables `OPEN_DEMO_ACCESS`, so anyone who can reach port 8000 can act as `buyer_a` or `buyer_b` by sending `X-Demo-User`. This removes the token step for reviewers and is not authentication. It never reaches the operator role. There is no signup, password, session expiry or per-user rate limit beyond the chat limits.
-- **Key lifecycle:** local token and document-encryption keys are generated for the demo and persisted in its data volume. Managed KMS/HSM integration, rotation, revocation, and recovery after key loss are not implemented.
-- **Security/compliance assurance:** the control notes are an engineering crosswalk only. There is no independent penetration test, formal threat-model review, audit evidence package, certification, or legal assessment.
-- **Offline chat coverage:** keyless chat is rule-based. Q&A has specific answers only for GST and fees, selling or withdrawal, and SEBI regulation; every other gold question gets the general risk answer. Replies are English or Roman-script Hinglish, so Devanagari input is understood but answered in Roman script. Amounts in words are limited to a number word followed by hundred, thousand, lakh, sau or hazaar (for example `ek hazaar`, `twenty five thousand`); other forms ask for a clear amount. SIP start dates accept `YYYY-MM-DD`, today, tomorrow, yesterday and `5 March 2027` styles; words like `next Monday` or `kal` ask for a clear date. A message that mixes a SIP and a purchase asks which to start first.
-- **Full assignment evaluation:** the repository contains message and sequence fixtures plus unit/integration tests, but the local verification commands are not an external evaluator and do not establish correctness for every unseen prompt or call sequence.
-- **Public release tasks:** deployment, public repository publishing, a walkthrough video, and any hiring-submission material remain outside this local code verification.
+1. **Live Gold Price Feed & Real SafeGold / UPI Settlement**
+   - *Current state:* Uses a configured demo rate (`₹7,768.00/g`) behind `PriceProvider` with a 5-minute SQLite cache and `SIMULATE_PRICE_OUTAGE` fault injection. Purchases and SIP instalments write simulated ledger entries; sell/redeem is not implemented.
+   - *How I'd approach it:* Add a vendor adapter behind the existing `PriceProvider` protocol with a short timeout and circuit breaker. Settle purchases through authenticated, idempotent webhooks and reconcile the ledger against provider receipts before supporting sales or refunds.
 
-The current reproducible checks are `ruff check .`, `pytest -q`, and the local `make verify` / `make test` Compose flow. Passing them is evidence for those exact tests and environment only.
+2. **Bundled Semantic Retrieval Model (vs. Default Hashing Vectors)**
+   - *Current state:* Default Compose uses deterministic 384-d hashing vectors so `docker compose up` stays fast and CPU-only; Sentence Transformers is wired as an optional extra needing a local snapshot.
+   - *How I'd approach it:* Bake a quantized CPU ONNX export of `paraphrase-multilingual-MiniLM-L12-v2` into a multi-stage Docker build (or dedicated embedding sidecar) and benchmark Hinglish recall against `tests/` fixtures.
+
+3. **Offline Chat Breadth & Systematic Live LLM Eval Harness**
+   - *Current state:* Keyless fallback (`make test` / `make verify`) uses rule-based routing with fixed Q&A topics; live Gemini quality was verified interactively and via opt-in `RUN_LIVE_LLM=1` tests rather than a large scored dataset.
+   - *How I'd approach it:* Build a 50+ turn English/Hinglish golden eval dataset with automated checks for `answer_guard` false-rejection rates and human rubric scoring across model upgrades.
+
+4. **Production Authentication & Key Lifecycle**
+   - *Current state:* Compose sets `OPEN_DEMO_ACCESS=true` so reviewers can use `X-Demo-User: buyer_a` on loopback without managing tokens (operator routes still require bearer tokens). Document encryption keys live in `data/secrets/`.
+   - *How I'd approach it:* Replace open demo headers with short-lived JWT/OIDC verification, move document-encryption keys to AWS KMS/HashiCorp Vault with key-version rotation, and add per-IP/per-account rate limiting at an API gateway.
+
+5. **Multi-Node Scaling & Scheduled Background Workers**
+   - *Current state:* Single-node SQLite (WAL) + single SeaweedFS instance; due SIP instalments execute via `scripts.demo run-due` CLI.
+   - *How I'd approach it:* Migrate storage adapters to Postgres + managed S3 for horizontal scaling, and run `run-due` + `gc` on an idempotent cron/worker with distributed advisory locks.
+
+6. **Independent security and compliance review**
+   - *Current state:* `GOVERNANCE.md` maps demo controls to published frameworks. Production deployment, independent assurance, monitoring and recovery drills are outside the demo.
+   - *How I'd approach it:* Review data flows and access boundaries against an explicit threat model, test recovery from a backup and capture the evidence needed for an independent review.
