@@ -10,11 +10,11 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 
-from ..domain.types import Caller, Frequency, Intent
+from ..domain.types import Caller, Intent
 from ..infra.budgets import take_budget
 from .guardrails import normalize_text
 from .router import RouteDecision, has_negation
-from .slots import amount_slot, frequency_slot
+from .slots import amount_slot, frequency_slot, has_recurrence
 
 _LABELS = {
     "buy": Intent.BUY_INTENT,
@@ -78,12 +78,9 @@ def interpret_message(
         return decision
     if intent is None or (intent == Intent.GOLD_QA and decision.intent != Intent.OFF_TOPIC):
         return decision
-    frequency = None
-    if intent == Intent.SIP_INTENT:
-        label = parsed.get("frequency")
-        frequency = frequency_slot(message) or (
-            Frequency(label) if label in {item.value for item in Frequency} else None
-        )
+    if intent == Intent.BUY_INTENT and has_recurrence(normalize_text(message)):
+        return decision
+    frequency = frequency_slot(message) if intent == Intent.SIP_INTENT else None
     amount = None
     if intent in {Intent.BUY_INTENT, Intent.SIP_INTENT, Intent.PRICE_QUOTE}:
         amount = amount_slot(message, schedule=intent == Intent.SIP_INTENT)

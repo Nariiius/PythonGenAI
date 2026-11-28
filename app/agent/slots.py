@@ -36,6 +36,22 @@ _NATURAL_DATE = re.compile(
     rf"|(?P<m2>{_MONTH})\s+(?P<d2>[0-9]{{1,2}})(?:st|nd|rd|th)?(?:,?\s+(?P<y2>[0-9]{{4}}))?)\b"
 )
 _ANCHOR_DAY = re.compile(r"\b(?:from|on|day)\s+(?:the\s+)?([0-9]{1,2})(?:st|nd|rd|th)?\b")
+_TIME_UNIT = r"(?:hours?|days?|weekdays?|weekends?|weeks?|fortnights?|months?|quarters?|years?)"
+_VARIABLE_INTERVAL = re.compile(
+    rf"\b(?:(?:every|each|per) (?!single )(?:[a-z]+(?:-[a-z]+)?|[0-9]+(?:st|nd|rd|th)?)"
+    rf"|(?:twice|thrice|[0-9]+ times) (?:a|per|each|every)) {_TIME_UNIT}\b"
+)
+_PERIOD_PREFIX = r"(?:(?:every|each)(?: single)?|per|a)"
+_RELATIVE_TIME = r"(?! (?:ago|later|from now)\b)"
+_CADENCE = re.compile(
+    rf"(?P<unsupported>{_VARIABLE_INTERVAL.pattern}|\b(?:weekdays?|weekends?|fortnight(?:s|ly)?|"
+    r"(?:bi|semi)[ -]?(?:weekly|monthly|annually)|quarterly|yearly|annually|hourly|"
+    r"(?:every|each|per|a) (?:hour|quarter|year))\b)"
+    rf"|(?P<daily>\b(?:daily|{_PERIOD_PREFIX} day{_RELATIVE_TIME}|roz(?:ana)?|har din)\b)"
+    rf"|(?P<weekly>\b(?:weekly|{_PERIOD_PREFIX} week{_RELATIVE_TIME}|hafta|hafte)\b)"
+    rf"|(?P<monthly>\b(?:monthly|{_PERIOD_PREFIX} month{_RELATIVE_TIME}|mahina|mahine|maheene)\b)"
+)
+_RECURRING_HINT = re.compile(r"\b(?:recurring|regularly|on a schedule)\b")
 
 
 _SCALES = {
@@ -112,6 +128,7 @@ def amount_slot(text: str, *, schedule: bool = False) -> Decimal | None:
     normalized = normalize_text(text).translate(str.maketrans("−–—‒", "----"))
     if schedule:
         normalized = _ANCHOR_DAY.sub(" ", _strip_dates(normalized))
+        normalized = _VARIABLE_INTERVAL.sub(" ", normalized)
     if _FOREIGN_CURRENCY.search(normalized) or any(
         char != "₹" and unicodedata.category(char) == "Sc" for char in normalized
     ):
@@ -146,18 +163,15 @@ def standalone_rupees(text: str) -> Decimal | None:
     return amount_slot(text)
 
 
+def has_recurrence(normalized: str) -> bool:
+    return bool(_CADENCE.search(normalized) or _RECURRING_HINT.search(normalized))
+
+
 def frequency_slot(text: str) -> Frequency | None:
-    normalized = normalize_text(text)
-    if any(word in normalized for word in ("daily", "every day", "roz", "har din", "rozana")):
-        return Frequency.DAILY
-    if any(word in normalized for word in ("weekly", "every week", "hafta", "hafte")):
-        return Frequency.WEEKLY
-    if any(
-        word in normalized
-        for word in ("monthly", "every month", "mahina", "mahine", "maheene", "month")
-    ):
-        return Frequency.MONTHLY
-    return None
+    found = {match.lastgroup for match in _CADENCE.finditer(normalize_text(text))}
+    if len(found) != 1 or "unsupported" in found:
+        return None
+    return Frequency(found.pop())
 
 
 def anchor_day_slot(text: str) -> int | None:
