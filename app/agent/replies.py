@@ -385,21 +385,19 @@ def draft_reply(
             reply = (
                 "Namaste! Main digital gold ke sawaalon ke jawab de sakta hoon, quote bana sakta hoon ya SIP set up kar sakta hoon. Aap kya karna chahenge?"
                 if greeting
-                else "Aapka swagat hai! Gold ke baare mein kuch bhi poochein, ya amount batayein toh quote bana dunga."
+                else "Koi baat nahi, khushi hui madad karke."
             )
         else:
             reply = (
                 "Hi! I can answer questions about digital gold, quote a purchase, or set up a SIP. What would you like to do?"
                 if greeting
-                else "You're welcome! Ask me anything about digital gold, or give me an amount and I'll prepare a quote."
+                else "You're welcome!"
             )
         return DraftTurn(reply, decision.intent, decision.language, "clarification")
 
     if decision.note in {"ack", "follow_up_assent"}:
         return DraftTurn(
-            "Theek hai! Digital gold ke baare mein koi sawaal ho, ya quote ya SIP plan dekhna ho toh batayein."
-            if hinglish
-            else "Got it! Let me know if you have questions about digital gold, or share a rupee amount for a quote or SIP.",
+            "Theek hai." if hinglish else "Got it.",
             decision.intent,
             decision.language,
             "answered" if decision.intent == Intent.GOLD_QA else "clarification",

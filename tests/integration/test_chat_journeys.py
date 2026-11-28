@@ -117,3 +117,11 @@ def test_choosing_between_budgets_leads_to_a_quote(client, buyer_a, db):
     chosen = chat(client, buyer_a, "300 please")
     assert chosen["quote"]["total_inr"] == "300.00" and chosen["actions"] == []
     assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 1
+
+
+def test_thanks_closes_the_conversation_without_another_offer(client, buyer_a):
+    quote = chat(client, buyer_a, "How much gold for 500 rupees?")
+    assert quote["follow_up"]["kind"] == "monthly_preview"
+    closing = chat(client, buyer_a, "Thanks, that's all for now.")
+    assert closing["reply"] == "You're welcome!"
+    assert closing["actions"] == [] and "follow_up" not in closing

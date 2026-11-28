@@ -114,7 +114,9 @@ def route_message(text: str) -> RouteDecision:
         return RouteDecision(Intent.CLARIFY, language, note="greeting")
     if bare.replace("'", "").replace("’", "") in _NEVERMIND:
         return RouteDecision(Intent.CLARIFY, language, note="nevermind")
-    if bare in _THANKS:
+    if bare in _THANKS or re.fullmatch(
+        r"(?:thanks|thank you)(?: so much)?[, ]+that['’]s all(?: for now)?", bare
+    ):
         return RouteDecision(Intent.CLARIFY, language, note="thanks")
     if bare in _BARE_CONFIRMATION or (_is_confirm_phrase(bare) and amount_slot(text) is None):
         hinglish = language == Language.HINGLISH or _BARE_CONFIRMATION.get(bare, False)
@@ -199,8 +201,16 @@ def route_message(text: str) -> RouteDecision:
         return RouteDecision(Intent.SIP_RESUME, language)
     if sip_mentioned and (
         is_sip_question(normalized)
-        or normalized.startswith(("should ", "would ", "if ", "is ", "are ", "which ", "why ", "when ", "do "))
-        or ("?" in text and not re.search(r"\b(?:start|set up|setup|create|make|karna|shuru|lagana|chalao)\b", normalized) and amount_slot(text) is None)
+        or normalized.startswith(
+            ("should ", "would ", "if ", "is ", "are ", "which ", "why ", "when ", "do ")
+        )
+        or (
+            "?" in text
+            and not re.search(
+                r"\b(?:start|set up|setup|create|make|karna|shuru|lagana|chalao)\b", normalized
+            )
+            and amount_slot(text) is None
+        )
     ):
         return RouteDecision(
             Intent.GOLD_QA,
