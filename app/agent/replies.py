@@ -252,14 +252,14 @@ def draft_reply(
             if price.price_stale
             else (" (cached quote)" if price.price_source == "cache_within_lock" else "")
         )
+        observed = price.observed_at.astimezone(IST).strftime("%d %b, %H:%M IST")
         if breakdown is None:
             reply = (
-                f"Demo gold ka buy rate ₹{price.price_inr_per_gram:.2f}/g hai. Rate ka timestamp {price.observed_at.isoformat()}{qualifier}."
+                f"Demo gold ka buy rate ₹{price.price_inr_per_gram:.2f}/g hai. Rate ka timestamp {observed}{qualifier}."
                 if hinglish
-                else f"The demo gold buy rate is ₹{price.price_inr_per_gram:.2f}/g, observed {price.observed_at.isoformat()}{qualifier}."
+                else f"The demo gold buy rate is ₹{price.price_inr_per_gram:.2f}/g, observed {observed}{qualifier}."
             )
         else:
-            observed = price.observed_at.astimezone(IST).strftime("%d %b, %H:%M IST")
             reply = (
                 f"₹{amount:.2f} mein {breakdown.grams:.4f} g gold milega. Isme "
                 f"₹{breakdown.gold_value_inr:.2f} ka gold aur ₹{breakdown.gst_inr:.2f} GST hai. "
