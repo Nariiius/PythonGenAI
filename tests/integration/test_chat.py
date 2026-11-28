@@ -376,6 +376,7 @@ def test_chat_visible_reply_and_language(client, buyer_a, message, language, int
     if intent == "price_quote":
         assert turn["price"]["price_inr_per_gram"] == "7768.00"
         assert turn["quote"] is None
+        assert " IST" in turn["reply"] and "+00:00" not in turn["reply"]
 
 
 def test_hinglish_amount_in_words_creates_one_confirmable_quote(client, buyer_a, db):
