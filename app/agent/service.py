@@ -89,7 +89,7 @@ _CASUAL_ASSENT = frozenset(
 def _model_task(decision, draft: DraftTurn) -> str | None:
     """Which model job, if any, may word this reply. Actions and private data never qualify."""
     if (
-        decision.note in {"quote_tax", "ledger_help"}
+        decision.note in {"quote_tax", "ledger_help", "fd_comparison", "gold_comparison"}
         or decision.document_query
         or draft.actions
         or draft.reason_code in _KEEP_VERBATIM
@@ -499,7 +499,9 @@ def chat_turn(
                 utc_now_iso(now),
             ),
         ).fetchone()
-        pending_confirmable = bool(pending_proposal or (last_actions and (last_actions[0] or 0) > 0))
+        pending_confirmable = bool(
+            pending_proposal or (last_actions and (last_actions[0] or 0) > 0)
+        )
     conversation_intent = replace(
         intent, scope_kind="conversation", scope_id=active_conversation_id
     )
@@ -529,7 +531,8 @@ def chat_turn(
         if (
             last_reply is not None
             and "?" in last_reply[0]
-            and last_reply[1] in {Intent.GOLD_QA.value, Intent.CLARIFY.value, Intent.OFF_TOPIC.value}
+            and last_reply[1]
+            in {Intent.GOLD_QA.value, Intent.CLARIFY.value, Intent.OFF_TOPIC.value}
             and services.text_generator is not None
         ):
             decision = replace(decision, intent=Intent.GOLD_QA, note="follow_up_assent")
@@ -680,6 +683,8 @@ def chat_turn(
         payload = {**turn_dict(turn), "idempotent_replay": False}
         if decision.comparison:
             payload["comparison_topic"] = draft.metadata["comparison_topic"]
+        if decision.note == "sip_question":
+            payload["discussion"] = "sip"
         if requested_language:
             payload["requested_language"] = requested_language.value
         if follow_up:

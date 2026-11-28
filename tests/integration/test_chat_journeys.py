@@ -125,3 +125,31 @@ def test_thanks_closes_the_conversation_without_another_offer(client, buyer_a):
     closing = chat(client, buyer_a, "Thanks, that's all for now.")
     assert closing["reply"] == "You're welcome!"
     assert closing["actions"] == [] and "follow_up" not in closing
+
+
+def test_sip_explanation_keeps_the_topic_for_pause_and_resume(client, buyer_a):
+    intro = chat(client, buyer_a, "What's a gold SIP?")
+    pause = chat(client, buyer_a, "What if I need to take a break?")
+    resume = chat(client, buyer_a, "What happens after I resume?")
+    assert len({turn["reply"] for turn in (intro, pause, resume)}) == 3
+    assert "while it’s paused" in pause["reply"]
+    assert "next scheduled date" in resume["reply"]
+    assert all(turn["actions"] == [] for turn in (intro, pause, resume))
+
+
+def test_new_buyer_gets_distinct_answers_about_risk_and_cost(client, buyer_a):
+    chat(client, buyer_a, "What is digital gold?")
+    risk = chat(client, buyer_a, "Could I lose money on it?")
+    cost = chat(client, buyer_a, "What costs am I paying then?")
+    assert "fall below what you paid" in risk["reply"]
+    assert "3% GST" in cost["reply"]
+    assert risk["actions"] == cost["actions"] == []
+
+
+def test_fd_follow_up_and_simplification_stay_on_topic(client, buyer_a):
+    chat(client, buyer_a, "Does gold pay me anything every month?")
+    compare = chat(client, buyer_a, "Would an FD be different?")
+    simpler = chat(client, buyer_a, "Can you explain the difference in simple terms?")
+    assert "An FD's interest" in compare["reply"]
+    assert simpler["reply"].startswith("An FD pays an agreed rate of interest.")
+    assert len(simpler["reply"]) < len(compare["reply"])

@@ -54,14 +54,34 @@ RBI_TERM_DEPOSIT_SOURCE = Citation(
 _GST_PERCENT = f"{(GST_DIVISOR - 1) * 100:.0f}%"
 _TOPICS = (
     (
+        re.compile(r"\b(?:what is|what's|how does) digital gold\b|digital gold\. what is it\b"),
+        "Digital gold lets you buy a rupee amount of gold without taking possession of coins or bars. The value of what you buy moves with the gold price.",
+        "Digital gold mein aap rupaye ka amount choose karke gold lete hain. Coins ya bars sambhalne ki zaroorat nahi hoti, aur value gold ke rate ke saath badalti hai.",
+    ),
+    (
+        re.compile(r"\b(?:lose money|losses)\b"),
+        "Yes. The gold price can fall below what you paid. GST and the gap between buy and sell rates also affect what you get back.",
+        "Haan, gold ka daam gir sakta hai. GST aur buy-sell rate ka farq bhi aapko wapas milne wali rakam par asar dalta hai.",
+    ),
+    (
+        re.compile(r"\b(?:pay me|make money)\b"),
+        "Gold pays no interest or regular income. A gain depends on the sell price rising enough to cover what you paid, including costs.",
+        "Gold par regular income ya interest nahi milta. Fayda tab hota hai jab bechne par kharche mila kar di gayi rakam se zyada mile.",
+    ),
+    (
+        re.compile(r"\bneed this money\b"),
+        "For money you might need soon, timing matters. Gold prices can fall before you need to sell, and this demo has no withdrawal flow.",
+        "Agar paise jaldi chahiye, timing important hai. Bechne ke waqt gold ka rate neeche ho sakta hai, aur demo mein withdrawal nahi hai.",
+    ),
+    (
         re.compile(r"\b(?:sell|selling|withdraw|withdrawal|redeem|cash out|bech\w*)\b"),
         "This demo supports buying gold and SIPs only. There is no sell or withdrawal flow here, so I can’t sell or move gold for you. In general the sell rate is below the buy rate, so the spread matters if you exit early.",
         "Yeh demo sirf gold buy aur SIP support karta hai. Yahan sell ya withdrawal flow nahi hai, isliye main gold sell ya move nahi kar sakta. Aam taur par sell rate buy rate se kam hota hai, isliye jaldi exit karne par spread matter karta hai.",
     ),
     (
-        re.compile(r"\b(?:gst|fees?|charges?|spread|kharcha)\b"),
-        f"A purchase carries {_GST_PERCENT} GST, and the buy rate is above the sell rate (the spread). In this demo the amount you enter is the total you pay, with GST taken out of it. Ask “how much gold for 500 rupees” for an exact breakdown.",
-        f"Purchase par {_GST_PERCENT} GST lagta hai, aur buy rate sell rate se upar hota hai (spread). Is demo mein aap jo amount dete hain wahi total payable hota hai, GST usi mein se alag hota hai. Exact breakdown ke liye “500 rupees ka gold kitna milega” poochein.",
+        re.compile(r"\b(?:gst|costs?|fees?|charges?|spread|kharcha)\b"),
+        f"A purchase carries {_GST_PERCENT} GST, and the buy rate is above the sell rate (the spread). In this demo the amount you enter is the total you pay, with GST taken out of it.",
+        f"Purchase par {_GST_PERCENT} GST lagta hai, aur buy rate sell rate se upar hota hai (spread). Is demo mein aap jo amount dete hain wahi total payable hota hai, GST usi mein se alag hota hai.",
     ),
     (
         re.compile(r"\b(?:sebi|regulat\w*|legal)\b"),
@@ -159,6 +179,14 @@ def draft_reply(
                 if hinglish
                 else "Gold's value moves with the market; a digital-gold purchase includes GST and a buy/sell spread. An FD's interest and term depend on the bank and product; early withdrawal can change the payout or carry a penalty. Which fits depends on your time horizon, liquidity needs and risk tolerance. Digital gold is not SEBI-regulated, and this isn't personalized investment advice."
             )
+            if decision.note == "fd_comparison" and re.search(
+                r"\bsimpl(?:e|ify)\b", normalize_text(text)
+            ):
+                reply = (
+                    "FD mein interest pehle se tay hota hai. Gold se fayda uske market rate par depend karta hai. Digital gold SEBI-regulated nahi hai."
+                    if hinglish
+                    else "An FD pays an agreed rate of interest. Gold can gain or lose value as its price changes. Digital gold is outside SEBI’s regulatory framework."
+                )
             citations = (SEBI_SOURCE, CHECKOUT_SOURCE, RBI_TERM_DEPOSIT_SOURCE)
         else:
             reply = (
@@ -448,6 +476,19 @@ def draft_reply(
             else "With a gold SIP, you pick an amount and how often to buy. Each instalment buys "
             "gold at that day’s price. For a break, you can pause and later resume the schedule."
         )
+        normalized = normalize_text(text)
+        if re.search(r"\bresum\w*\b", normalized):
+            reply = (
+                "Resume karne par agli scheduled instalment se plan chalega. Beech ki dates skip ho jayengi."
+                if hinglish
+                else "It picks up on the next scheduled date. The instalments you skipped during the pause stay skipped."
+            )
+        elif re.search(r"\b(?:pause|break|skip|miss)\b", normalized):
+            reply = (
+                "Break ke liye SIP pause kar sakte hain. Pause ke dauran koi future instalment nahi chalegi."
+                if hinglish
+                else "You can pause your SIP for a break. No future instalments run while it’s paused."
+            )
         return DraftTurn(reply, Intent.GOLD_QA, decision.language, "answered")
     topic = _topic_reply(text, hinglish)
     if topic is not None:

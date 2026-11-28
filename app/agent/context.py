@@ -45,8 +45,9 @@ def read_last_choice(
         return None, {}
     turn = json.loads(row["response_json"])
     choice = turn.get("follow_up", {})
-    if turn.get("comparison_topic"):
-        choice["comparison_topic"] = turn["comparison_topic"]
+    for key in ("comparison_topic", "discussion"):
+        if key in turn:
+            choice[key] = turn[key]
     return row["turn_id"], choice
 
 
@@ -112,9 +113,7 @@ _QUOTE_TAX = re.compile(
 def amend_decision(decision: RouteDecision, text: str, proposal: dict | None) -> RouteDecision:
     """Turn "make it 2500" or SIP schedule changes after a proposal into a fresh proposal."""
     sip_amendable = (
-        decision.intent == Intent.SIP_INTENT
-        and decision.amount is None
-        and decision.note is None
+        decision.intent == Intent.SIP_INTENT and decision.amount is None and decision.note is None
     )
     if (
         proposal is None
@@ -172,7 +171,9 @@ def amend_decision(decision: RouteDecision, text: str, proposal: dict | None) ->
                     note="revised_sip",
                 )
         if (
-            re.match(r"^(?:start(?:ing)?|begin(?:ning)?|effective|from|on|anchor(?:ed)?)\b", normalized)
+            re.match(
+                r"^(?:start(?:ing)?|begin(?:ning)?|effective|from|on|anchor(?:ed)?)\b", normalized
+            )
             and amount_slot(text, schedule=True) is None
         ):
             has_date = anchor_day_slot(text) is not None
@@ -214,21 +215,44 @@ def follow_up_decision(
 ) -> RouteDecision:
     """Short follow-ups such as "why?" continue the last gold answer instead of being declined."""
     normalized = normalize_text(text)
-    if previous.get("comparison_topic") and requested_chat_language(text):
+    if previous.get("comparison_topic") and (
+        requested_chat_language(text)
+        or re.fullmatch(
+            r"(?:can you )?(?:explain (?:that|the difference) in simple terms|simplify that)[?.!]*",
+            normalized,
+        )
+    ):
         return replace(
             decision, intent=Intent.GOLD_QA, comparison=True, note=previous["comparison_topic"]
         )
+    if (
+        decision.intent == Intent.GOLD_QA
+        and not decision.document_query
+        and not decision.note
+        and last_reply
+        and last_reply[1] == Intent.GOLD_QA.value
+        and re.fullmatch(
+            r"(?:and |so )?would (?:an? )?(?:fd|fixed deposit) be different[?.!]*", normalized
+        )
+    ):
+        return replace(decision, comparison=True, note="fd_comparison")
     if previous.get("kind") == "monthly_preview" and _PASS_ON_OFFER.fullmatch(normalized):
         return replace(decision, intent=Intent.CLARIFY, note="nevermind")
     if (
         decision.intent == Intent.OFF_TOPIC
         and not decision.note
         and last_reply is not None
-        and last_reply[1] == Intent.SIP_INTENT.value
+        and (last_reply[1] == Intent.SIP_INTENT.value or previous.get("discussion") == "sip")
         and is_sip_question(normalized)
-        and re.search(r"\b(?:stop|paus\w*|skip|miss|cancel|afford|break)\b", normalized)
+        and re.search(r"\b(?:stop|paus\w*|skip|miss|cancel|afford|break|resum\w*)\b", normalized)
     ):
         return replace(decision, intent=Intent.GOLD_QA, note="sip_question")
+    if decision.intent == Intent.OFF_TOPIC and not decision.note and last_reply:
+        on_gold = last_reply[1] in {Intent.GOLD_QA.value, Intent.PRICE_QUOTE.value}
+        if on_gold and re.search(
+            r"\b(?:lose money|losses|costs?|make money|need this money)\b", normalized
+        ):
+            return replace(decision, intent=Intent.GOLD_QA, note="gold_follow_up")
     if (
         decision.intent == Intent.OFF_TOPIC
         and decision.note is None
