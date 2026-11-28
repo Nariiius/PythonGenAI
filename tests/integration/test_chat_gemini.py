@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from app.agent.gemini import GeneratedText
 
 GROUNDED = (
@@ -140,12 +142,21 @@ def test_rephrase_that_claims_an_action_or_changes_figures_is_dropped(client, bu
     assert "one-time purchase quote" in result["reply"]
 
 
-def test_invalid_model_answer_uses_the_local_reply_and_is_not_logged(client, buyer_a, services):
-    services.text_generator = FakeGenerator("Gold returns are guaranteed and always go up.")
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Gold returns are guaranteed and always go up.",
+        "There is no need to worry. Gold guarantees profits.",
+        "Digital gold is regulated by SEBI and delivers predictable profits.",
+    ],
+)
+def test_invalid_model_answer_uses_the_local_reply_and_is_not_logged(client, buyer_a, services, reply):
+    services.text_generator = FakeGenerator(reply)
     result = chat(client, buyer_a, "Is gold a good investment?")
     assert result["model_mode"] == "offline_fallback"
     assert "Returns aren’t guaranteed" in result["reply"]
-    assert "guaranteed and always" not in services.settings.log_path.read_text(encoding="utf-8")
+    assert "not SEBI-regulated" in result["reply"]
+    assert reply not in services.settings.log_path.read_text(encoding="utf-8")
 
 
 def test_provider_exception_falls_back_without_logging_exception_text(client, buyer_a, services):

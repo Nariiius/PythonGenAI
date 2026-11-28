@@ -29,6 +29,11 @@ def test_a_grounded_answer_is_accepted_and_cleaned():
     "text",
     [
         "Gold returns are guaranteed, so it is a great pick for anyone who wants safety.",
+        "There is no need to worry. Gold guarantees profits.",
+        "Gold has no fees and guarantees returns.",
+        "Digital gold is regulated by SEBI and delivers predictable profits.",
+        "Digital gold is not SEBI-regulated, but SEBI protects buyers against losses.",
+        "The Securities and Exchange Board of India regulates digital gold.",
         "Gold will definitely go up this year, so it is worth thinking about buying some soon.",
         "Honestly, you should buy gold now because the price is low and it is a sound choice.",
         "I recommend putting your savings into gold because it is a calm and steady asset.",
@@ -54,9 +59,24 @@ def test_negated_guarantee_wording_is_allowed():
         "you could hold it. What is your goal?"
     )
     assert accept(text) is not None
+    assert accept("Gold doesn't guarantee profits.")
     hinglish = "Gold mein koi guaranteed return nahi hota, prices upar-neeche ho sakte hain."
     assert accept(hinglish, message="kya gold safe hai?") == hinglish
     assert accept("Gold returns are guaranteed, nahi?") is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Digital gold is not regulated by SEBI.",
+        "SEBI does not regulate digital gold.",
+        "Digital gold SEBI-regulated nahi hai.",
+        "Digital gold is not regulated by SEBI as a security or commodity derivative, "
+        "so SEBI's investor-protection framework does not apply to it.",
+    ],
+)
+def test_approved_regulatory_facts_are_allowed(text):
+    assert accept(text) == text
 
 
 def test_numbers_must_come_from_the_facts_or_the_user():
@@ -85,9 +105,11 @@ def test_disclosure_is_added_only_when_investing_is_discussed():
     investing = "Gold can hedge inflation but carries market risk, so think about your horizon."
     assert with_disclosure(investing, "en").endswith(DISCLOSURE["en"])
     assert with_disclosure(investing, "hinglish").endswith(DISCLOSURE["hinglish"])
-    assert (
-        with_disclosure(investing + " Digital gold is not SEBI-regulated.", "en").count("SEBI") == 1
-    )
+    already_explained = with_disclosure(investing + " Digital gold is not SEBI-regulated.", "en")
+    assert already_explained.count("SEBI") == 1
+    assert already_explained.endswith("This is not personalized investment advice.")
+    mention = "An investment question can involve SEBI."
+    assert with_disclosure(mention, "en").endswith(DISCLOSURE["en"])
     gst = "A purchase carries 3% GST that is taken out of the total you pay."
     assert with_disclosure(gst, "en") == gst
 

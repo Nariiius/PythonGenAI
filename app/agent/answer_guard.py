@@ -38,22 +38,25 @@ _ADVICE = re.compile(
     r"\b(?:zaroor|pakka)\s+(?:lein|le lo|kharid\w*)|\bkharid\s*(?:lo|lijiye|lein)\b|\ble lijiye\b",
     re.I,
 )
-_GUARANTEE = re.compile(r"guarantee\w*", re.I)
-_NEGATION = (
-    "not ",
-    "n't",
-    "n’t",
-    "no ",
-    "never",
-    "nahi",
-    "bina ",
-    "without",
-    "cannot",
-    "nor ",
-    "isn",
-    "aren",
+_GUARANTEE = re.compile(r"\bguarantee\w*\b", re.I)
+_NEGATED_GUARANTEE = re.compile(
+    r"\b(?:no|not|never|without|cannot|bina|"
+    r"(?:are|is|was|were|ca|could|do|does|did|wo|would)n['’]t)"
+    r"(?: (?:a|any|be|necessarily))? guarantee(?:d|s)?\b|"
+    r"\bguarantee(?:d)?(?: (?:returns?|profits?|munafa))? (?:bilkul )?(?:nahi|nahin|nhi)\b",
+    re.I,
 )
-_POST_NEGATION = re.compile(r"\b(?:nahi|nahin|nhi|bina)\b")
+_REGULATOR_NAME = r"(?:sebi|securities and exchange board of india)"
+_SEBI_REFERENCE = re.compile(rf"\b{_REGULATOR_NAME}\b", re.I)
+_SEBI_EXCLUSION = re.compile(
+    rf"\b(?:digital[- ]gold (?:is not|isn['’]t) "
+    rf"(?:sebi[- ]regulated|regulated (?:by|under) (?:the )?{_REGULATOR_NAME})"
+    rf"|{_REGULATOR_NAME} (?:does not|doesn['’]t) regulate digital[- ]gold"
+    r"|digital[- ]gold sebi[- ]regulated (?:nahi|nahin|nhi) hai"
+    r"|digital[- ]gold (?:is|falls) outside sebi['’]s regulatory (?:framework|purview)"
+    r"|sebi['’]s investor[- ]protection framework (?:does not|doesn['’]t) apply to (?:it|digital gold))\b",
+    re.I,
+)
 _UNSUPPORTED_PRODUCT_TERMS = re.compile(
     r"\b(?:no|without (?:a |any )?|zero)\s*lock[- ]?in\b|\block[- ]?in[- ]free\b|"
     r"\block[- ]?in (?:period )?nahi\b|\b(?:secure vaults?|backed by (?:actual|physical|real) (?:gold|metal))\b",
@@ -76,10 +79,22 @@ _CLEAN = re.compile(r"[*#_`]+")
 _DISCLOSURE_CUE = re.compile(
     r"\b(?:invest\w*|returns?|hedge|safe\w*|risk\w*|diversif\w*|should|portfolio)\b", re.I
 )
-
+_EXISTING_ADVICE_DISCLOSURE = re.compile(
+    r"\b(?:not|isn['’]t) personali[sz]ed investment advice\b|"
+    r"\bpersonalized investment advice (?:nahi|nahin|nhi) hai\b",
+    re.I,
+)
+_ADVICE_DISCLOSURE = {
+    "en": "This is not personalized investment advice.",
+    "hinglish": "Yeh personalized investment advice nahi hai.",
+}
+_REGULATION_DISCLOSURE = {
+    "en": "Digital gold is not SEBI-regulated.",
+    "hinglish": "Digital gold SEBI-regulated nahi hai.",
+}
 DISCLOSURE = {
-    "en": "Digital gold is not SEBI-regulated, and this is not personalized investment advice.",
-    "hinglish": "Digital gold SEBI-regulated nahi hai, aur yeh personalized investment advice nahi hai.",
+    language: f"{regulation} {_ADVICE_DISCLOSURE[language]}"
+    for language, regulation in _REGULATION_DISCLOSURE.items()
 }
 
 
@@ -107,16 +122,6 @@ def _extra_numbers(text: str, allowed: set[str]) -> bool:
     return False
 
 
-def _unguarded_guarantee(text: str) -> bool:
-    lowered = text.lower()
-    for match in _GUARANTEE.finditer(lowered):
-        before = lowered[max(0, match.start() - 30) : match.start()]
-        after = lowered[match.end() : match.end() + 28].split(".")[0].split(",")[0]
-        if not any(word in before for word in _NEGATION) and not _POST_NEGATION.search(after):
-            return True
-    return False
-
-
 def _clean(text: str) -> str:
     text = _CLEAN.sub("", text)
     text = re.sub(r"^\s*[-•]\s+", "", text, flags=re.M)
@@ -130,7 +135,8 @@ def _common_problem(text: str) -> bool:
         or _LEAK.search(text)
         or _PREDICTION.search(text)
         or _ADVICE.search(text)
-        or _unguarded_guarantee(text)
+        or _GUARANTEE.search(_NEGATED_GUARANTEE.sub(" ", text))
+        or _SEBI_REFERENCE.search(_SEBI_EXCLUSION.sub(" ", text))
     )
 
 
@@ -168,7 +174,12 @@ def validate_rephrase(text: str, *, approved: str) -> str | None:
 
 def with_disclosure(text: str, language: str) -> str:
     """Add the compliance line when an answer talks about investing and omits it."""
-    lowered = text.lower()
-    if "sebi" in lowered or not _DISCLOSURE_CUE.search(text):
+    if not (_DISCLOSURE_CUE.search(text) or _SEBI_REFERENCE.search(text)):
         return text
-    return f"{text} {DISCLOSURE.get(language, DISCLOSURE['en'])}"
+    language = language if language in DISCLOSURE else "en"
+    disclosures = []
+    if not _SEBI_EXCLUSION.search(text):
+        disclosures.append(_REGULATION_DISCLOSURE[language])
+    if not _EXISTING_ADVICE_DISCLOSURE.search(text):
+        disclosures.append(_ADVICE_DISCLOSURE[language])
+    return " ".join((text, *disclosures))
