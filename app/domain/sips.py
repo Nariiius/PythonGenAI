@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from ..infra.db import write_tx
-from .clock import parse_utc, today_ist, utc_now_iso
+from .clock import Clock, parse_utc, today_ist, utc_now_iso
 from .guards import require_writes_allowed
 from .idempotency import ReplayIntent, apply_replay, find_replay, save_result
 from .money import calculate_purchase, parse_amount
@@ -337,6 +337,17 @@ def list_instalments(services, caller: Caller, sip_id: str, *, limit: int, offse
     return Page(tuple(_receipt(row) for row in rows[:limit]), limit, offset, len(rows) > limit)
 
 
+def _next_unrecorded_date(conn, sip: sqlite3.Row, candidate: str) -> str:
+    latest = conn.execute(
+        "SELECT MAX(scheduled_date) FROM ledger WHERE sip_id=?", (sip["sip_id"],)
+    ).fetchone()[0]
+    if latest is None or latest < candidate:
+        return candidate
+    return next_occurrence(
+        date.fromisoformat(latest), Frequency(sip["frequency"]), sip["anchor_day"]
+    ).isoformat()
+
+
 def transition_sip(
     services,
     caller: Caller,
@@ -351,8 +362,8 @@ def transition_sip(
     stored = _replay(services, intent, request_id, operation)
     if stored:
         return apply_replay(stored.payload), True
-    now = services.clock.now()
     with write_tx(services.connect) as conn:
+        now = services.clock.now()
         stored = find_replay(conn, intent, now)
         if stored:
             return apply_replay(stored.payload), True
@@ -381,12 +392,13 @@ def transition_sip(
         if action == "cancel":
             next_date = None
         elif action == "resume":
-            next_date = resume_date(
+            first_after_resume = resume_date(
                 date.fromisoformat(row["start_date"]),
                 today_ist(now),
                 Frequency(row["frequency"]),
                 row["anchor_day"],
             ).isoformat()
+            next_date = _next_unrecorded_date(conn, row, max(next_date or "", first_after_resume))
         stamp = utc_now_iso(now)
         version = expected_version + 1
         conn.execute(
@@ -409,26 +421,39 @@ def transition_sip(
     return payload, False
 
 
+def _recover_stale_cursor(conn, sip: sqlite3.Row, clock: Clock) -> bool:
+    candidate = sip["next_run_date"]
+    next_date = _next_unrecorded_date(conn, sip, candidate)
+    if next_date == candidate:
+        return False
+    updated = conn.execute(
+        """UPDATE sips SET next_run_date=?,updated_at=?
+           WHERE sip_id=? AND status='active' AND next_run_date=?""",
+        (next_date, utc_now_iso(clock.now()), sip["sip_id"], candidate),
+    )
+    return updated.rowcount == 1
+
+
 def execute_slot(
     services, sip_id: str, scheduled_date: date, *, request_id: str | None = None
 ) -> SlotResult:
     stamp_id = request_id or str(uuid.uuid4())
+    scheduled = scheduled_date.isoformat()
     conn = services.connect()
     try:
         prior = conn.execute(
             "SELECT * FROM ledger WHERE sip_id=? AND scheduled_date=?",
-            (sip_id, scheduled_date.isoformat()),
+            (sip_id, scheduled),
         ).fetchone()
         row = conn.execute("SELECT * FROM sips WHERE sip_id=?", (sip_id,)).fetchone()
     finally:
         conn.close()
     if prior:
+        if row is not None and row["status"] == "active" and row["next_run_date"] == scheduled:
+            with write_tx(services.connect) as conn:
+                _recover_stale_cursor(conn, row, services.clock)
         return SlotResult("replayed", _receipt(prior), sip_id, scheduled_date)
-    if (
-        row is None
-        or row["status"] != "active"
-        or row["next_run_date"] != scheduled_date.isoformat()
-    ):
+    if row is None or row["status"] != "active" or row["next_run_date"] != scheduled:
         return SlotResult(
             "skipped", sip_id=sip_id, scheduled_date=scheduled_date, reason_code="slot_not_due"
         )
@@ -446,7 +471,7 @@ def execute_slot(
     with write_tx(services.connect) as conn:
         prior = conn.execute(
             "SELECT * FROM ledger WHERE sip_id=? AND scheduled_date=?",
-            (sip_id, scheduled_date.isoformat()),
+            (sip_id, scheduled),
         ).fetchone()
         if prior:
             return SlotResult("replayed", _receipt(prior), sip_id, scheduled_date)
@@ -454,10 +479,15 @@ def execute_slot(
         if (
             current is None
             or current["status"] != "active"
-            or current["next_run_date"] != scheduled_date.isoformat()
+            or current["next_run_date"] != scheduled
         ):
             return SlotResult(
                 "skipped", sip_id=sip_id, scheduled_date=scheduled_date, reason_code="slot_changed"
+            )
+        # An older resume could rewind into a skipped date before the latest receipt.
+        if _recover_stale_cursor(conn, current, services.clock):
+            return SlotResult(
+                "skipped", sip_id=sip_id, scheduled_date=scheduled_date, reason_code="slot_already_passed"
             )
         require_writes_allowed(conn)
         now = services.clock.now()
@@ -484,7 +514,7 @@ def execute_slot(
                 utc_now_iso(snapshot.observed_at),
                 utc_now_iso(now),
                 sip_id,
-                scheduled_date.isoformat(),
+                scheduled,
             ),
         )
         cursor = next_occurrence(
@@ -505,7 +535,7 @@ def execute_slot(
             fields={
                 "sip_id": sip_id,
                 "ledger_tx_id": ledger_id,
-                "scheduled_date": scheduled_date.isoformat(),
+                "scheduled_date": scheduled,
                 **breakdown.as_strings(),
                 "price_source": snapshot.price_source,
                 "price_inr_per_gram": format(breakdown.buy_price_per_gram, ".2f"),

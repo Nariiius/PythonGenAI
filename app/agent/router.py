@@ -8,7 +8,7 @@ from decimal import Decimal
 
 from ..domain.types import Frequency, Intent, Language
 from .guardrails import check_prompt, normalize_text
-from .slots import amount_slot, frequency_slot
+from .slots import amount_slot, frequency_slot, has_recurrence
 
 
 @dataclass(frozen=True)
@@ -75,10 +75,6 @@ _TOPIC = re.compile(
     r"bech\w*|nivesh|munafa)\b|price (?:fall|falls|drop|drops|crash|crashes|rise|rises|goes)"
 )
 _CLAUSE_SPLIT = re.compile(r"[,;](?![0-9])|[!?]|\b(?:and|but|aur)\b")
-_RECURRING = re.compile(
-    r"\b(?:every|each)\s+(?:day|week|month)\b|\b(?:daily|weekly|monthly)\b|"
-    r"\bhar\s+(?:din|hafte|mahine|maheene)\b|\broz\b"
-)
 _SIP_QUESTION = re.compile(
     r"\b(?:what (?:even )?(?:is|are|if|happens|does)|how (?:does|do|would|much)|"
     r"can i (?:pause|skip|stop|cancel)|could i (?:pause|skip)|tell me (?:about|the rules|the steps)|"
@@ -254,17 +250,19 @@ def route_message(text: str) -> RouteDecision:
                 amount_slot(text) is not None
                 and sip_clauses
                 and all(_NEGATED.search(clause) for clause in sip_clauses)
-                and any(not _NEGATED.search(clause) for clause in buy_clauses)
+                and any(
+                    not _NEGATED.search(clause) and not has_recurrence(clause)
+                    for clause in buy_clauses
+                )
             ):
                 return RouteDecision(Intent.BUY_INTENT, language, amount_slot(text))
             return RouteDecision(Intent.CLARIFY, language)
         return RouteDecision(
             Intent.SIP_INTENT, language, amount_slot(text, schedule=True), frequency_slot(text)
         )
-    amount = amount_slot(text)
+    recurring = has_recurrence(normalized)
     if (
-        amount is not None
-        and _RECURRING.search(normalized)
+        recurring
         and (_SAVING_VERB.search(normalized) or _PURCHASE_VERB.search(normalized))
         and (_GOLD.search(normalized) or _SAVING_VERB.search(normalized))
         and not _NEGATED.search(normalized)
@@ -274,6 +272,7 @@ def route_message(text: str) -> RouteDecision:
         return RouteDecision(
             Intent.SIP_INTENT, language, amount_slot(text, schedule=True), frequency_slot(text)
         )
+    amount = amount_slot(text)
     wants_to_buy = (
         amount is not None
         and bool(_HINGLISH_WANT.search(normalized))
@@ -335,6 +334,7 @@ def route_message(text: str) -> RouteDecision:
         not _NEGATED.search(normalized)
         and not question_without_amount
         and not hypothetical_question
+        and not recurring
         and (
             any(_PURCHASE_VERB.search(clause) and _GOLD.search(clause) for clause in clauses)
             or (wants_to_buy and _GOLD.search(normalized))

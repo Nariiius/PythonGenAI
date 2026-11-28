@@ -43,11 +43,51 @@ def test_the_model_never_supplies_the_amount(client, buyer_a, services, db):
     assert "999999" not in json.dumps(turn)
 
 
-def test_model_label_can_start_a_sip_with_its_frequency(client, buyer_a, services):
-    services.text_generator = Labeller("sip", "weekly")
+def test_model_sip_label_keeps_the_users_frequency(client, buyer_a, services):
+    services.text_generator = Labeller("sip", "daily")
     turn = chat(client, buyer_a, "hafte ke hafte 200 rupaye gold mein dalte jana hai")
     assert turn["intent"] == "sip_intent"
     assert (turn["proposal"]["total_inr"], turn["proposal"]["frequency"]) == ("200.00", "weekly")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Start a 500 rupee gold SIP every weekday",
+        "Buy gold worth 500 rupees every two weeks",
+        "Buy gold worth 500 rupees every 2 weeks",
+        "Buy gold worth 500 rupees every eleven weeks",
+        "Start a 500 rupee gold SIP every other month",
+        "Start a 500 rupee gold SIP daily or weekly",
+    ],
+)
+def test_unsupported_sip_frequencies_ask_for_a_choice(client, buyer_a, services, db, message):
+    labeller = Labeller("buy")
+    services.text_generator = labeller
+    result = chat(client, buyer_a, message)
+    assert (result["intent"], result["outcome"]) == ("sip_intent", "clarification")
+    assert result["actions"] == []
+    assert result["follow_up"]["amount_inr"] == "500.00"
+    assert labeller.calls == []
+    assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0
+
+    choice = chat(client, buyer_a, "weekly")
+    assert (choice["proposal"]["frequency"], choice["proposal"]["total_inr"]) == ("weekly", "500.00")
+
+
+def test_model_cannot_replace_an_unsupported_cadence(client, buyer_a, services, db):
+    labeller = Labeller("sip", "weekly")
+    services.text_generator = labeller
+    result = chat(client, buyer_a, "gold mein 500 rupaye every two weeks mera plan")
+    assert len(labeller.calls) == 1
+    assert (result["intent"], result["outcome"]) == ("sip_intent", "clarification")
+    assert result["actions"] == []
+    assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0
+
+
+def test_one_time_purchase_can_mention_a_past_date(client, buyer_a):
+    turn = chat(client, buyer_a, "Buy gold worth 500 rupees that I saved a week ago")
+    assert [action["kind"] for action in turn["actions"]] == ["confirm_purchase"]
 
 
 @pytest.mark.parametrize("reply", ["not json", '{"intent": "wire_money"}', "[1]", '{"intent": 7}'])
