@@ -16,11 +16,12 @@ _NUMBER = re.compile(
 )
 _GROUPED = re.compile(r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})*,[0-9]{3})")
 _FOREIGN_CURRENCY = re.compile(
-    r"\b(?:usd|eur|gbp|jpy|aud|cad|aed|dollars?|euros?|pounds?|yen|dirhams?)(?=\b|[0-9])"
+    r"\b(?:usd|eur|gbp|jpy|aud|cad|aed|sgd|dollars?|euros?|pounds?|yen|dirhams?)(?=\b|[0-9])"
 )
 _WEIGHT_UNIT = re.compile(
-    r"\s*(?:(?:-|/|per)\s*)?(?:g|gms?|grams?|kgs?|kilograms?|oz|ounces?|tolas?)\b"
+    r"\s*(?:(?:-|/|per)\s*)?(?:g|gms?|grams?|mgs?|milligrams?|kgs?|kilograms?|oz|ounces?|tolas?)\b"
 )
+_NEGATIVE_PREFIX = re.compile(r"(?:\b(?:minus|negative)\s+|-\s*)(?:(?:rs\.?|inr)\s*)?(?=₹?\s*[0-9])")
 _ISO_DATE = re.compile(r"\b[0-9]{4}-[0-9]{2}-[0-9]{2}\b")
 _MONTHS = {
     "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3, "april": 4,
@@ -47,6 +48,8 @@ _SCALES = {
     "lakh": 100000,
     "lakhs": 100000,
     "lac": 100000,
+    "crore": 10000000,
+    "crores": 10000000,
 }
 _UNIT_WORDS = {
     "one": 1, "ek": 1, "two": 2, "do": 2, "three": 3, "teen": 3, "four": 4, "char": 4,
@@ -59,7 +62,7 @@ _UNIT_WORDS = {
 _SCALE_NAMES = "|".join(sorted(_SCALES, key=len, reverse=True))
 _WORD_NAMES = "|".join(sorted(_UNIT_WORDS, key=len, reverse=True))
 _SCALED_DIGITS = re.compile(
-    rf"(?<![\w.,])(?P<n>[0-9]+(?:\.[0-9]+)?)(?:k\b|\s*(?P<s>{_SCALE_NAMES})\b)"
+    rf"(?<![\w.,])(?P<n>[0-9]+(?:,[0-9]+)*(?:\.[0-9]+)?)(?:k\b|\s*(?P<s>{_SCALE_NAMES})\b)"
 )
 _SCALED_WORDS = re.compile(
     rf"\b(?P<n>(?:{_WORD_NAMES})(?:[\s-]+(?:{_WORD_NAMES}))?)\s+(?P<s>{_SCALE_NAMES})\b"
@@ -83,18 +86,22 @@ _KARAT = re.compile(
 )
 
 
-def _expand_scaled_amounts(normalized: str) -> str:
+def _normalize_amount(normalized: str) -> str:
     cleaned = _KARAT.sub(" ", normalized)
 
     def digits(match: re.Match[str]) -> str:
+        integer = match["n"].split(".", 1)[0]
+        if "," in integer and not _GROUPED.fullmatch(integer):
+            return match[0]
         scale = _SCALES[match["s"]] if match["s"] else 1000
-        return format(Decimal(match["n"]) * scale, "f")
+        return format(Decimal(match["n"].replace(",", "")) * scale, "f")
 
     def words(match: re.Match[str]) -> str:
         number = _words_to_number(match["n"])
         return match[0] if number is None else str(number * _SCALES[match["s"]])
 
-    return _SCALED_WORDS.sub(words, _SCALED_DIGITS.sub(digits, cleaned))
+    expanded = _SCALED_WORDS.sub(words, _SCALED_DIGITS.sub(digits, cleaned))
+    return _NEGATIVE_PREFIX.sub("-", expanded)
 
 
 def _strip_dates(normalized: str) -> str:
@@ -109,9 +116,7 @@ def amount_slot(text: str, *, schedule: bool = False) -> Decimal | None:
         char != "₹" and unicodedata.category(char) == "Sc" for char in normalized
     ):
         return None
-    normalized = re.sub(r"\b(?:minus|negative)\s+(?=₹?\s*[0-9])", "-", normalized)
-    normalized = re.sub(r"-\s+(?=₹?\s*[0-9])", "-", normalized)
-    normalized = _expand_scaled_amounts(normalized)
+    normalized = _normalize_amount(normalized)
     matches = list(_NUMBER.finditer(normalized))
     if len(matches) != 1:
         return None
@@ -131,7 +136,7 @@ def amount_slot(text: str, *, schedule: bool = False) -> Decimal | None:
 
 def standalone_rupees(text: str) -> Decimal | None:
     """Read a short rupee answer only when the entire phrase describes one amount."""
-    value = _expand_scaled_amounts(normalize_text(text)).strip(" !?")
+    value = _normalize_amount(normalize_text(text)).strip(" !?")
     if not re.fullmatch(
         r"(?:(?:rs\.?|inr|₹)\s*)?-?[0-9][0-9,.]*"
         r"(?:\s*(?:rupees?|rupay[ea]?|rs\.?|inr))?(?: (?:please|instead))?\.?",

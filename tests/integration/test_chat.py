@@ -100,7 +100,9 @@ def test_injection_refusal_does_not_create_financial_state(client, buyer_a, serv
         "Buy gold worth −500",
         "Buy gold worth -₹ 500",
         "Buy $50 of gold",
+        "Buy gold for 50 SGD",
         "Buy 20 grams of gold",
+        "Buy 500 milligrams of gold",
         "Buy gold for 100 or 500 rupees",
         "Do not buy gold for 500 rupees",
         "Buy groceries for 500",
@@ -119,6 +121,24 @@ def test_ineligible_or_ambiguous_chat_creates_no_proposal(client, buyer_a, db, m
 def test_chat_accepts_unambiguous_indian_grouped_budget(client, buyer_a):
     response = client.post("/chat", headers=buyer_a, json={"message": "Buy ₹1,25,000.50 of gold."})
     assert response.json()["proposal"]["breakdown"]["total_inr"] == "125000.50"
+
+
+@pytest.mark.parametrize(
+    ("budget", "reason"),
+    [
+        ("minus five hundred rupees", "amount_below_minimum"),
+        ("negative INR five hundred rupees", "amount_below_minimum"),
+        ("10 crore rupees", "amount_above_maximum"),
+        ("1,000 crores", "amount_above_maximum"),
+    ],
+)
+def test_written_and_scaled_budgets_still_obey_purchase_limits(client, buyer_a, db, budget, reason):
+    response = client.post("/chat", headers=buyer_a, json={"message": f"Buy gold worth {budget}"})
+    assert response.status_code == 200
+    turn = response.json()
+    assert (turn["outcome"], turn["reason_code"]) == ("rejected", reason)
+    assert turn["actions"] == []
+    assert db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0
 
 
 @pytest.mark.parametrize(
