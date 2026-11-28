@@ -56,7 +56,7 @@ _NEGATION = (
 _POST_NEGATION = re.compile(r"\b(?:nahi|nahin|nhi|bina)\b")
 _UNSUPPORTED_PRODUCT_TERMS = re.compile(
     r"\b(?:no|without (?:a |any )?|zero)\s*lock[- ]?in\b|\block[- ]?in[- ]free\b|"
-    r"\block[- ]?in (?:period )?nahi\b",
+    r"\block[- ]?in (?:period )?nahi\b|\b(?:secure vaults?|backed by (?:actual|physical|real) (?:gold|metal))\b",
     re.I,
 )
 _CLAIMS = re.compile(
